@@ -176,6 +176,9 @@ type Settings
   teamAdminGroup: String
   teamAuditorGroup: String
   useOUCache: Boolean
+  autoApprovalEnabled: Boolean
+  ticketKeyPattern: String
+  ticketApprovalLabel: String
 }
 type data @aws_iam @aws_cognito_user_pools {
   name: String
@@ -203,6 +206,32 @@ type Eligibility
   ticketNo: String
   approvalRequired: Boolean
   duration: String
+  modifiedBy: String
+}
+# Conditional auto-approval. One item per Identity Center group (id = group ID).
+# A pending request that needs approval is approved without a human when the
+# requester is in the group, the account (directly or through an OU) and the
+# permission set are listed, the duration and start time are within the limits,
+# and the ticket validates. Anything else goes to the approvers as usual.
+type AutoApprovalPolicy
+  @model
+  @auth(
+    rules: [
+      { allow: groups, groups: ["Admin"] }
+      { allow: groups, groupClaim: "scope", groups: ["api/admin"] }
+      { allow: groups, groups: ["Auditors"], operations: [read] }
+    ]
+  ) {
+  id: ID
+  name: String
+  type: String
+  accounts: [data]
+  ous: [data]
+  permissions: [data]
+  maxDuration: String
+  maxStartAhead: String
+  enabled: Boolean
+  ticketNo: String
   modifiedBy: String
 }
 type OUAccountsCache
