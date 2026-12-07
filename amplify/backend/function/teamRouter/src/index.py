@@ -10,16 +10,20 @@ from botocore.exceptions import ClientError
 from requests_aws_sign import AWSV4Sign
 import asyncio
 from botocore.config import Config
+import auto_approval
     
 policy_table_name = os.getenv("POLICY_TABLE_NAME")
 settings_table_name = os.getenv("SETTINGS_TABLE_NAME")
 approver_table_name = os.getenv("APPROVER_TABLE_NAME")
 requests_table_name = os.getenv("REQUESTS_TABLE_NAME")
+auto_approval_table_name = os.getenv("AUTO_APPROVAL_TABLE_NAME")
+ticket_secret_name = os.getenv("TICKET_SECRET_NAME", "TEAM-ticket-validation")
 user_pool_id = os.getenv("AUTH_TEAM06DBB7FC_USERPOOLID")
 dynamodb = boto3.resource('dynamodb')
 approver_table = dynamodb.Table(approver_table_name)
 policy_table = dynamodb.Table(policy_table_name)
 settings_table = dynamodb.Table(settings_table_name)
+auto_approval_table = dynamodb.Table(auto_approval_table_name) if auto_approval_table_name else None
 
 grant = os.getenv("GRANT_SM")
 revoke = os.getenv("REVOKE_SM")
@@ -116,7 +120,7 @@ def list_idc_group_membership(userId):
         print(e.response['Error']['Message'])
         return []
 
-def updateRequest(input):
+def updateRequest(input, condition=None):
     session = boto3.session.Session()
     credentials = session.get_credentials()
     credentials = credentials.get_frozen_credentials()
@@ -159,7 +163,10 @@ def updateRequest(input):
 
     endpoint = os.environ.get('API_TEAM_GRAPHQLAPIENDPOINTOUTPUT', None)
     headers = {"Content-Type": "application/json"}
-    payload = {"query": query, 'variables': {'input': input}}
+    variables = {'input': input}
+    if condition:
+        variables['condition'] = condition
+    payload = {"query": query, 'variables': variables}
 
     appsync_region = region
     auth = AWSV4Sign(credentials, appsync_region, 'appsync')
@@ -311,6 +318,7 @@ def check_settings():
         "notification_topic_arn": notification_topic_arn,
     }
     return {
+        "item": item_settings,
         "approval_required": approval_required, 
         "expiry": expiry, 
         "max_duration": max_duration,
@@ -540,6 +548,76 @@ def request_is_updated(status,data,username,request_id):
         updated = True
     return updated
 
+def get_auto_approval_policies(group_ids):
+    policies = []
+    for group_id in group_ids:
+        item = auto_approval_table.get_item(Key={"id": group_id}).get("Item")
+        if item:
+            policies.append(item)
+    return policies
+
+
+def ticket_client():
+    secret = boto3.client("secretsmanager").get_secret_value(SecretId=ticket_secret_name)
+    return auto_approval.JiraClient.from_secret(secret["SecretString"])
+
+
+def try_auto_approve(request, userId, item_settings):
+    """Approve the request without a human if an auto-approval policy and the
+    ticket allow it. Returns True only when the approval was written; any
+    failure leaves the request to the normal approval workflow."""
+    if not item_settings.get("autoApprovalEnabled") or auto_approval_table is None:
+        return False
+    try:
+        group_ids = [g["GroupId"] for g in list_idc_group_membership(userId)]
+        policies = get_auto_approval_policies(group_ids)
+        if not policies:
+            print("Auto-approval: no policy for the requester's groups")
+            return False
+        client = None
+
+        def check_ticket(key, email):
+            nonlocal client
+            client = client or ticket_client()
+            return client.check(key, email)
+
+        decision = auto_approval.evaluate(
+            request, item_settings, policies,
+            accounts_for_ou=lambda ou_id: list_account_for_ou(ou_id) or [],
+            check_ticket=check_ticket,
+        )
+    except Exception as error:
+        print(f"Auto-approval skipped, evaluation failed: {error}")
+        return False
+    print(f"Auto-approval decision for {request['id']}: {decision}")
+    if not decision.auto:
+        return False
+
+    result = updateRequest(
+        {
+            "id": request["id"],
+            "status": "approved",
+            "approver": auto_approval.APPROVER_NAME,
+            "approverId": auto_approval.APPROVER_ID,
+            "comment": f"Auto-approved: {decision.reason}"[:1000],
+        },
+        condition={"status": {"eq": "pending"}},
+    )
+    if not result or "errors" in result:
+        print("Auto-approval not written (request changed or update failed); leaving it to approvers")
+        return False
+
+    # The approval stands even if the ticket write-back fails.
+    try:
+        client.comment(decision.ticket_key, auto_approval.approval_comment(request, decision))
+        label = (item_settings.get("ticketApprovalLabel") or "").strip()
+        if label:
+            client.add_label(decision.ticket_key, label)
+    except Exception as error:
+        print(f"Auto-approved, but updating {decision.ticket_key} failed: {error}")
+    return True
+
+
 def process_record(data):
     print("Checking if request is updated")
     status = data["status"]["S"]
@@ -566,6 +644,8 @@ def process_record(data):
             if approval_required:
                 approval_required = eligible["approval"]
                 request["approvalRequired"] = eligible["approval"]
+            if approval_required and request["status"] == "pending" and try_auto_approve(request, userId, settings["item"]):
+                return
             invoke_workflow(request, approval_required, notification_config, team_config)
     else:
         print("Request not updated")
