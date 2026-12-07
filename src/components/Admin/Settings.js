@@ -58,6 +58,11 @@ function Settings(props) {
   const [teamAdminGroup, setTeamAdminGroup] = useState("");
   const [teamAuditorGroup, setTeamAuditorGroup] = useState("");
   const [useOUCache, setUseOUCache] = useState(null);
+  const [autoApprovalEnabled, setAutoApprovalEnabled] = useState(null);
+  const [ticketKeyPattern, setTicketKeyPattern] = useState("");
+  const [ticketKeyPatternError, setTicketKeyPatternError] = useState("");
+  const [ticketApprovalLabel, setTicketApprovalLabel] = useState("");
+  const [ticketApprovalLabelError, setTicketApprovalLabelError] = useState("");
 
   function getGroups() {
     setGroupStatus("loading");
@@ -151,6 +156,18 @@ function Settings(props) {
       );
       error = true;
     }
+    if (ticketKeyPattern) {
+      try {
+        new RegExp(ticketKeyPattern);
+      } catch (e) {
+        setTicketKeyPatternError(`Enter a valid regular expression`);
+        error = true;
+      }
+    }
+    if (ticketApprovalLabel && /\s/.test(ticketApprovalLabel)) {
+      setTicketApprovalLabelError(`Jira labels cannot contain spaces`);
+      error = true;
+    }
     if (slackNotificationsEnabled) {
       if (!slackToken.startsWith("xoxb")) {
         setSlackTokenError(`Enter a valid Slack bot token`);
@@ -183,6 +200,9 @@ function Settings(props) {
       setTeamAdminGroup(item.teamAdminGroup ?? params.teamAdminGroup);
       setTeamAuditorGroup(item.teamAuditorGroup ?? params.teamAuditorGroup);
       setUseOUCache(item.useOUCache !== undefined ? item.useOUCache : false);
+      setAutoApprovalEnabled(item.autoApprovalEnabled ?? false);
+      setTicketKeyPattern(item.ticketKeyPattern ?? "");
+      setTicketApprovalLabel(item.ticketApprovalLabel ?? "");
     }
     setVisible(false);
   }
@@ -206,6 +226,9 @@ function Settings(props) {
         teamAdminGroup,
         teamAuditorGroup,
         useOUCache,
+        autoApprovalEnabled,
+        ticketKeyPattern,
+        ticketApprovalLabel,
       };
       const action = item === null ? createSetting : updateSetting;
       action(data).then(() => {
@@ -240,6 +263,9 @@ function Settings(props) {
       setTeamAdminGroup(data?.teamAdminGroup ?? params.teamAdminGroup);
       setTeamAuditorGroup(data?.teamAuditorGroup ?? params.teamAuditorGroup);
       setUseOUCache(data?.useOUCache !== undefined ? data.useOUCache : false);
+      setAutoApprovalEnabled(data?.autoApprovalEnabled ?? false);
+      setTicketKeyPattern(data?.ticketKeyPattern ?? "");
+      setTicketApprovalLabel(data?.ticketApprovalLabel ?? "");
     });
   }
 
@@ -496,6 +522,31 @@ function Settings(props) {
                     <Spinner />
                   )}
                 </>
+              </div>}
+              <div>
+                <Box variant="awsui-key-label">Ticket auto-approval</Box>
+                <>
+                  {" "}
+                  {autoApprovalEnabled !== null ? (
+                    <div>
+                      <StatusIndicator
+                        type={autoApprovalEnabled === true ? "success" : "stopped"}
+                      >
+                        {autoApprovalEnabled === true ? "Enabled" : "Disabled"}
+                      </StatusIndicator>
+                    </div>
+                  ) : (
+                    <Spinner />
+                  )}
+                </>
+              </div>
+              {autoApprovalEnabled === true && <div>
+                <Box variant="awsui-key-label">Ticket key pattern</Box>
+                <div>{ticketKeyPattern || "<default>"}</div>
+              </div>}
+              {autoApprovalEnabled === true && <div>
+                <Box variant="awsui-key-label">Label on auto-approved tickets</Box>
+                <div>{ticketApprovalLabel || "<not set>"}</div>
               </div>}
             </SpaceBetween>
           </ColumnLayout>
@@ -796,6 +847,58 @@ function Settings(props) {
                     >
                       #channel-name
                     </Input>
+                  </FormField>
+                </div>
+              )}
+              <div>
+                <Box variant="h3">Auto-approval</Box>
+                <Box variant="small">
+                  Approve requests without a human when an auto-approval policy covers them and the Jira ticket is open and assigned to the requester
+                </Box>
+              </div>
+              <FormField
+                label="Ticket auto-approval"
+                stretch
+                description="Requires the Jira credentials secret described in the auto-approval documentation."
+              >
+                <Toggle
+                  onChange={({ detail }) => {
+                    setAutoApprovalEnabled(detail.checked);
+                  }}
+                  checked={autoApprovalEnabled}
+                >
+                  Auto-approve requests covered by an auto-approval policy
+                </Toggle>
+              </FormField>
+              {autoApprovalEnabled && (
+                <div>
+                  <FormField
+                    label="Ticket key pattern"
+                    stretch
+                    description="(Optional) Regular expression for valid ticket keys, for example PROJ-[1-9][0-9]*. Leave blank to accept any Jira project key."
+                    errorText={ticketKeyPatternError}
+                  >
+                    <Input
+                      value={ticketKeyPattern}
+                      onChange={(event) => {
+                        setTicketKeyPatternError();
+                        setTicketKeyPattern(event.detail.value);
+                      }}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Label on auto-approved tickets"
+                    stretch
+                    description="(Optional) Jira label added to a ticket when a request against it is auto-approved."
+                    errorText={ticketApprovalLabelError}
+                  >
+                    <Input
+                      value={ticketApprovalLabel}
+                      onChange={(event) => {
+                        setTicketApprovalLabelError();
+                        setTicketApprovalLabel(event.detail.value);
+                      }}
+                    />
                   </FormField>
                 </div>
               )}

@@ -66,6 +66,7 @@ function Navigation(props) {
               items: [
                 { type: "link", text: "Approver policy", href: "/admin/approvers" },
                 { type: "link", text: "Eligibility policy", href: "/admin/policy" },
+                { type: "link", text: "Auto-approval policy", href: "/admin/auto-approval" },
                 { type: "link", text: "Settings", href: "/admin/settings", info: <Icon name="settings" />},
               ],
             }

@@ -18,6 +18,7 @@ import {
   getIdCGroups,
   getUsers,
   listEligibilities,
+  listAutoApprovalPolicies,
   getEligibility,
   listGroups,
   getSettings,
@@ -34,6 +35,9 @@ import {
   deleteApprovers,
   updateApprovers,
   createEligibility,
+  createAutoApprovalPolicy,
+  updateAutoApprovalPolicy,
+  deleteAutoApprovalPolicy,
   deleteEligibility,
   updateEligibility,
   createSettings,
@@ -545,4 +549,38 @@ export async function validateRequest(accountId, roleId, userId, groupIds) {
     console.log("error validating request", err);
     throw err;
   }
+}
+
+export async function getAllAutoApprovalPolicies() {
+  let nextToken = null;
+  let data = [];
+  do {
+    const request = await API.graphql(
+      graphqlOperation(listAutoApprovalPolicies, { nextToken })
+    );
+    data = data.concat(request.data.listAutoApprovalPolicies.items);
+    nextToken = request.data.listAutoApprovalPolicies.nextToken;
+  } while (nextToken);
+  return data;
+}
+
+export async function addAutoApprovalPolicy(data) {
+  const req = await API.graphql(
+    graphqlOperation(createAutoApprovalPolicy, { input: data })
+  );
+  return req.data.createAutoApprovalPolicy;
+}
+
+export async function editAutoApprovalPolicy(data) {
+  const req = await API.graphql(
+    graphqlOperation(updateAutoApprovalPolicy, { input: data })
+  );
+  return req.data.updateAutoApprovalPolicy;
+}
+
+export async function delAutoApprovalPolicy(data) {
+  const req = await API.graphql(
+    graphqlOperation(deleteAutoApprovalPolicy, { input: data })
+  );
+  return req.data.deleteAutoApprovalPolicy;
 }

@@ -20,6 +20,7 @@ import "../../index.css";
 import Landing from "./Landing";
 import Header from "./Header";
 import Eligible from "../Admin/Eligible";
+import AutoApproval from "../Admin/AutoApproval";
 import Active from "../Sessions/Active";
 import Audit from "../Sessions/Audit";
 import { Amplify } from "aws-amplify";
@@ -147,6 +148,16 @@ function Nav(props) {
                 {group && group.includes("Admin") ? (
                   <Route path="/admin/policy">
                     <Eligible
+                      addNotification={setNotifications}
+                      setActiveHref={setActiveHref}
+                      user={User}
+                      group={group}
+                    />
+                  </Route>
+                ) : null}
+                {group && group.includes("Admin") ? (
+                  <Route path="/admin/auto-approval">
+                    <AutoApproval
                       addNotification={setNotifications}
                       setActiveHref={setActiveHref}
                       user={User}
