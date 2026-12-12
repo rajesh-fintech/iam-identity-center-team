@@ -25,6 +25,12 @@ Refer to the [policy overview]({% link docs/overview/policies.md %}) section for
 
 [Configuring approval policy]({% link docs/guides/admin.md %}){: .btn .btn-outline }
 
+## Auto-approval policy configuration (optional)
+
+**Auto-approval policies** let TEAM approve a request without a human when the request is in scope for the requester's Identity Center group and its Jira ticket is open and assigned to the requester.
+
+[Configuring ticket-validated auto-approval]({% link docs/deployment/configuration/auto_approval.md %}){: .btn .btn-outline }
+
 Now that the admin persona has defined eligibility and approval policies, TEAM is ready for use.
 
 ### 🚀 Next Steps: Configure [notifications]({% link docs/deployment/configuration/notifications.md %}).

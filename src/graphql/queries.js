@@ -326,6 +326,9 @@ export const getSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       useOUCache
       createdAt
       updatedAt
@@ -357,6 +360,9 @@ export const listSettings = /* GraphQL */ `
         slackToken
         teamAdminGroup
         teamAuditorGroup
+        autoApprovalEnabled
+        ticketKeyPattern
+        ticketApprovalLabel
         createdAt
         updatedAt
         __typename
@@ -601,6 +607,78 @@ export const validateRequest = /* GraphQL */ `
       createdAt
       updatedAt
       owner
+      __typename
+    }
+  }
+`;
+export const getAutoApprovalPolicy = /* GraphQL */ `
+  query GetAutoApprovalPolicy($id: ID!) {
+    getAutoApprovalPolicy(id: $id) {
+      id
+      name
+      type
+      accounts {
+        name
+        id
+        __typename
+      }
+      ous {
+        name
+        id
+        __typename
+      }
+      permissions {
+        name
+        id
+        __typename
+      }
+      maxDuration
+      maxStartAhead
+      enabled
+      ticketNo
+      modifiedBy
+      createdAt
+      updatedAt
+      __typename
+    }
+  }
+`;
+export const listAutoApprovalPolicies = /* GraphQL */ `
+  query ListAutoApprovalPolicies(
+    $filter: ModelAutoApprovalPolicyFilterInput
+    $limit: Int
+    $nextToken: String
+  ) {
+    listAutoApprovalPolicies(filter: $filter, limit: $limit, nextToken: $nextToken) {
+      items {
+        id
+        name
+        type
+        accounts {
+          name
+          id
+          __typename
+        }
+        ous {
+          name
+          id
+          __typename
+        }
+        permissions {
+          name
+          id
+          __typename
+        }
+        maxDuration
+        maxStartAhead
+        enabled
+        ticketNo
+        modifiedBy
+        createdAt
+        updatedAt
+        __typename
+      }
+      nextToken
       __typename
     }
   }

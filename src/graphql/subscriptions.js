@@ -74,6 +74,9 @@ export const onCreateSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       createdAt
       updatedAt
       __typename
@@ -99,6 +102,9 @@ export const onUpdateSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       createdAt
       updatedAt
       __typename
@@ -124,6 +130,9 @@ export const onDeleteSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       createdAt
       updatedAt
       __typename

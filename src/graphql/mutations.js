@@ -251,6 +251,9 @@ export const createSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       useOUCache
       createdAt
       updatedAt
@@ -280,6 +283,9 @@ export const updateSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       useOUCache
       createdAt
       updatedAt
@@ -309,6 +315,9 @@ export const deleteSettings = /* GraphQL */ `
       slackToken
       teamAdminGroup
       teamAuditorGroup
+      autoApprovalEnabled
+      ticketKeyPattern
+      ticketApprovalLabel
       createdAt
       updatedAt
       __typename
@@ -449,6 +458,111 @@ export const publishPermissions = /* GraphQL */ `
         Duration
         __typename
       }
+      __typename
+    }
+  }
+`;
+export const createAutoApprovalPolicy = /* GraphQL */ `
+  mutation CreateAutoApprovalPolicy(
+    $input: CreateAutoApprovalPolicyInput!
+    $condition: ModelAutoApprovalPolicyConditionInput
+  ) {
+    createAutoApprovalPolicy(input: $input, condition: $condition) {
+      id
+      name
+      type
+      accounts {
+        name
+        id
+        __typename
+      }
+      ous {
+        name
+        id
+        __typename
+      }
+      permissions {
+        name
+        id
+        __typename
+      }
+      maxDuration
+      maxStartAhead
+      enabled
+      ticketNo
+      modifiedBy
+      createdAt
+      updatedAt
+      __typename
+    }
+  }
+`;
+export const updateAutoApprovalPolicy = /* GraphQL */ `
+  mutation UpdateAutoApprovalPolicy(
+    $input: UpdateAutoApprovalPolicyInput!
+    $condition: ModelAutoApprovalPolicyConditionInput
+  ) {
+    updateAutoApprovalPolicy(input: $input, condition: $condition) {
+      id
+      name
+      type
+      accounts {
+        name
+        id
+        __typename
+      }
+      ous {
+        name
+        id
+        __typename
+      }
+      permissions {
+        name
+        id
+        __typename
+      }
+      maxDuration
+      maxStartAhead
+      enabled
+      ticketNo
+      modifiedBy
+      createdAt
+      updatedAt
+      __typename
+    }
+  }
+`;
+export const deleteAutoApprovalPolicy = /* GraphQL */ `
+  mutation DeleteAutoApprovalPolicy(
+    $input: DeleteAutoApprovalPolicyInput!
+    $condition: ModelAutoApprovalPolicyConditionInput
+  ) {
+    deleteAutoApprovalPolicy(input: $input, condition: $condition) {
+      id
+      name
+      type
+      accounts {
+        name
+        id
+        __typename
+      }
+      ous {
+        name
+        id
+        __typename
+      }
+      permissions {
+        name
+        id
+        __typename
+      }
+      maxDuration
+      maxStartAhead
+      enabled
+      ticketNo
+      modifiedBy
+      createdAt
+      updatedAt
       __typename
     }
   }
