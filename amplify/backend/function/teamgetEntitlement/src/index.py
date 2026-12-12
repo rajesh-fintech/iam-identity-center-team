@@ -211,8 +211,6 @@ def handler(event, context):
         if "Item" not in entitlement.keys():
             continue
         duration = entitlement["Item"]["duration"]
-        if int(duration) > maxDuration:
-            maxDuration = int(duration)
         policy = {}
         policy["accounts"] = entitlement["Item"]["accounts"]
 
@@ -232,7 +230,10 @@ def handler(event, context):
 
         policy["permissions"] = entitlement["Item"]["permissions"]
         policy["approvalRequired"] = entitlement["Item"]["approvalRequired"]
-        policy["duration"] = str(maxDuration)
+        # Each policy carries its own limit. The request form and the router
+        # apply the limit of the policies that cover the chosen account and
+        # permission set, not the largest limit the user has anywhere.
+        policy["duration"] = str(int(duration))
         eligibility.append(policy)
     result = {"id": event["id"], "policy": eligibility, "username":username}
     print(result)
