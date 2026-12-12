@@ -20,6 +20,7 @@ import {
   StartQueryCommand,
   DescribeQueryCommand,
 } from "@aws-sdk/client-cloudtrail"
+import { sessionCaller, isAuthorized, buildStatement } from "./session.js";
 
 const { Sha256 } = crypto;
 const REGION = process.env.REGION;
@@ -55,18 +56,21 @@ const query = /* GraphQL */ `
   }
 `;
 
-/**
- * @type {import('@types/aws-lambda').APIGatewayProxyHandler}
- */
-
-const updateItem = async (id, queryId) => {
-  const variables = {
-    input: {
-      id: id,
-      queryId: queryId
-    } 
+const getRequestQuery = /* GraphQL */ `
+  query GetRequests($id: ID!) {
+    getRequests(id: $id) {
+      id
+      username
+      accountId
+      role
+      startTime
+      endTime
+      approver_ids
+    }
   }
+`;
 
+const callAppSync = async (document, variables) => {
   const endpoint = new URL(GRAPHQL_ENDPOINT);
 
   const signer = new SignatureV4({
@@ -83,88 +87,71 @@ const updateItem = async (id, queryId) => {
       host: endpoint.host
     },
     hostname: endpoint.host,
-    body: JSON.stringify({ query, variables }),
+    body: JSON.stringify({ query: document, variables }),
     path: endpoint.pathname
   });
 
   const signed = await signer.sign(requestToBeSigned);
-  const request = new Request(endpoint, signed);
-
-  let statusCode = 200;
-  let body;
-  let response;
-
-  try {
-    response = await fetch(request);
-    body = await response.json();
-    console.log(body);
-    if (body.errors) statusCode = 400;
-  } catch (error) {
-    statusCode = 400;
-    body = {
-      errors: [
-        {
-          status: response.status,
-          message: error.message,
-          stack: error.stack
-        }
-      ]
-    };
+  const response = await fetch(new Request(endpoint, signed));
+  const body = await response.json();
+  if (body.errors) {
+    throw new Error(`AppSync returned errors: ${JSON.stringify(body.errors)}`);
   }
-
-  return {
-    statusCode,
-    body: JSON.stringify(body)
-  };
+  return body.data;
 };
 
+const updateItem = async (id, queryId) => {
+  const data = await callAppSync(query, { input: { id, queryId } });
+  console.log(data);
+  return { statusCode: 200, body: JSON.stringify({ data }) };
+};
 
 const get_query_status = async (queryId) => {
-  try {
-    const input = {
-      EventDataStore: EventDataStore,
-      QueryId: queryId,
-    };
-    const command = new DescribeQueryCommand(input);
-    const response = await client.send(command);
-    return response.QueryStatus;
-  } catch (err) {
-    console.log("Error", err);
-  }
+  const command = new DescribeQueryCommand({ EventDataStore: EventDataStore, QueryId: queryId });
+  const response = await client.send(command);
+  return response.QueryStatus;
 };
 
-const start_query = async (event) => {
-  const startTime = event["startTime"]["S"];
-  const endTime = event["endTime"]["S"];
-  const  username = event["username"]["S"].replace('idc_', '');
-  const accountId = event["accountId"]["S"];
-  const role = event["role"]["S"];
-  try {
-    const input = {
-      QueryStatement: `SELECT eventID, eventName, eventSource, eventTime FROM ${EventDataStore} WHERE eventTime > '${startTime}' AND eventTime < '${endTime}' AND lower(useridentity.principalId) LIKE '%:${username}%' AND useridentity.sessionContext.sessionIssuer.arn LIKE '%${role}%' AND recipientAccountId='${accountId}'`,
-    };
-    const command = new StartQueryCommand(input);
-    const response = await client.send(command);
-    return response.QueryId;
-  } catch (err) {
-    console.log("Error", err);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const processSession = async (image) => {
+  const id = image.id?.S;
+  if (!id) return;
+  const { getRequests: request } = await callAppSync(getRequestQuery, { id });
+  if (!request) {
+    console.log("No request for session", id, "- ignoring");
+    return;
+  }
+  if (!isAuthorized(image, request)) {
+    console.log("Caller", sessionCaller(image), "may not read logs for request", id, "- ignoring");
+    return;
+  }
+  const started = await client.send(
+    new StartQueryCommand({ QueryStatement: buildStatement(EventDataStore, request) })
+  );
+  const queryId = started.QueryId;
+  for (;;) {
+    const status = await get_query_status(queryId);
+    if (status === "FINISHED") {
+      console.log("query Finished - queryId:", queryId);
+      return updateItem(id, queryId);
+    }
+    if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(status)) {
+      console.log("query", queryId, "ended with status", status);
+      return;
+    }
+    await sleep(1000);
   }
 };
 
 export const handler = async (event) => {
-  let data = event["Records"].pop()
-  data = data["dynamodb"]["NewImage"]
-  const id = data["id"]["S"]
-  console.log("Event", data);
-  const queryId = await start_query(data);
-  let status = await get_query_status(queryId);
-  while (status) {
-    console.log(status);
-    status = await get_query_status(queryId);
-    if (status === "FINISHED") {
-      console.log("query Finished - queryId:", queryId );
-      const response = await updateItem (id, queryId);
-      return response;
+  for (const record of event["Records"]) {
+    const image = record["dynamodb"]["NewImage"];
+    try {
+      await processSession(image);
+    } catch (err) {
+      // One bad row must not block or replay the rest of the batch.
+      console.log("Error processing session", image?.id?.S, err);
     }
   }
 };
