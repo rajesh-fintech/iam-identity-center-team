@@ -137,8 +137,8 @@ test("session: auditor flag and expiry come from the server, not the client", ()
   const user = render(SESSION, { id: "r1" });
   ok(user);
   assert.equal(user.input.auditor, false);
-  const fiveDays = Math.floor(Date.now() / 1000) + 432000;
-  assert.equal(Math.abs(user.input.expireAt - fiveDays) < 60, true);
+  const fourDays = Math.floor(Date.now() / 1000) + 345600;
+  assert.equal(Math.abs(user.input.expireAt - fourDays) < 60, true);
   const auditor = render(SESSION, { id: "r1" }, AUDITOR);
   ok(auditor);
   assert.equal(auditor.input.auditor, true);

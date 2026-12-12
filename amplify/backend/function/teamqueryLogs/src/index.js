@@ -10,7 +10,9 @@ const REGION = process.env.REGION;
 const EventDataStore = (process.env.EVENT_DATA_STORE || "").split("/").pop();
 const cloudtrail = new CloudTrailClient({ region: REGION });
 const dynamodb = new DynamoDBClient({ region: REGION });
-const PAGE_SIZE = 1000;
+// Small enough that a page of events with long request parameters stays well
+// inside the AppSync response limit.
+const PAGE_SIZE = 500;
 
 const getItem = async (TableName, id) => {
   const { Item } = await dynamodb.send(

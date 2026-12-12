@@ -61,7 +61,8 @@ export const queryWindow = (request, now = new Date()) => {
 
 const ACCOUNT_ID = /^\d{12}$/;
 const ROLE = /^[\w+=,.@-]{1,32}$/;
-const PRINCIPAL = /^[\w.@+-]{1,128}$/;
+// The characters AWS allows in a role session name.
+const PRINCIPAL = /^[\w+=,.@-]{1,128}$/;
 
 // "_" and "%" are wildcards in LIKE; the statement declares "\" as the escape.
 const likeEscape = (value) => value.replace(/[\\%_]/g, (c) => `\\${c}`);

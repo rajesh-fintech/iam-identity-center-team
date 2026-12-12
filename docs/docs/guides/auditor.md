@@ -50,7 +50,7 @@ Members of the **Auditors** group can open the activity of any session. A reques
 - **Event types.** Only management events are collected, and only read or write events if the event data store was deployed with one of them. Data events (S3 object access, Lambda invocations) are not collected.
 - **Retention.** Events are available for the retention period of the event data store (7 days by default). After that the session shows no activity. Export the CSV within that time if a record must be kept.
 - **Overlapping sessions.** Two sessions of the same user for the same account and permission set whose windows overlap show the same events.
-- **Size.** The 20,000 most recent events of a session are loaded.
+- **Size.** The 20,000 most recent events of a session are loaded. Request parameters, resources and other long values are cut at 2,000 characters, in the table and in the CSV; the full event is in CloudTrail under its event ID.
 
 ### Audit approvals and session logs demo
 {: .no_toc}

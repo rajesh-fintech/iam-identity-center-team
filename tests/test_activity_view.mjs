@@ -51,6 +51,10 @@ test("a cached query is reused only while it is still right", () => {
   assert.equal(needsRefresh({ queryStatus: "FINISHED", updatedAt: ago(10) }, now), true);
   assert.equal(needsRefresh({ queryStatus: "FAILED", updatedAt: ago(0) }, now), true);
   assert.equal(needsRefresh({ queryStatus: "TIMED_OUT", updatedAt: ago(0) }, now), true);
+  // The refresh button runs the query again, but not within a minute of the last one.
+  assert.equal(needsRefresh({ queryStatus: "FINISHED", complete: true, updatedAt: ago(5) }, now, true), true);
+  assert.equal(needsRefresh({ queryStatus: "FINISHED", complete: true, updatedAt: ago(0.5) }, now, true), false);
+  assert.equal(needsRefresh({ queryStatus: "FAILED", updatedAt: ago(0.5) }, now, true), true);
   // Still waiting for teamgetLogs: leave it alone unless it is clearly stuck.
   assert.equal(needsRefresh({ createdAt: ago(1), updatedAt: ago(1) }, now), false);
   assert.equal(needsRefresh({ createdAt: ago(9), updatedAt: ago(9) }, now), true);

@@ -10,7 +10,8 @@ $util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
 ## checks that the caller is the request's requester, one of its approvers, or
 ## an auditor, then fills the row in from the stored request. "auditor" is
 ## stamped here from the caller's token. The row is a cache of one query and
-## expires after five days; query results are kept by CloudTrail for seven.
+## expires after four days: CloudTrail keeps query results for seven, and
+## DynamoDB can take up to two days to remove an expired row.
 #if( $util.authType() != "IAM Authorization" )
 	#foreach($argName in $ctx.args.input.keySet())
 		#if( $argName != "id" )
@@ -22,7 +23,7 @@ $util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
 	#end
 	#set( $callerGroups = $util.defaultIfNull($ctx.identity.claims.get("cognito:groups"), []) )
 	$util.qr($ctx.args.input.put("auditor", $callerGroups.contains("Auditors")))
-	#set( $expireAt = $util.time.nowEpochSeconds() + 432000 )
+	#set( $expireAt = $util.time.nowEpochSeconds() + 345600 )
 	$util.qr($ctx.args.input.put("expireAt", $expireAt))
 #end
 

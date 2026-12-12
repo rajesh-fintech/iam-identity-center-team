@@ -43,7 +43,15 @@ const STUCK_AFTER_MS = 5 * 60 * 1000;
  * never reported back, or the session could still gain events and the result
  * is more than a few minutes old.
  */
-export function needsRefresh(session, now = Date.now()) {
+// A forced refresh inside this time reuses the result: every query is billed
+// by the data it scans.
+const MIN_REFRESH_INTERVAL_MS = 60 * 1000;
+
+export function needsRefresh(session, now = Date.now(), force = false) {
+  if (force) {
+    const finished = session.queryStatus === "FINISHED";
+    return !finished || now - Date.parse(session.updatedAt) > MIN_REFRESH_INTERVAL_MS;
+  }
   const age = now - Date.parse(session.updatedAt || session.createdAt || 0);
   if (!session.queryStatus) return age > STUCK_AFTER_MS;
   if (session.queryStatus !== "FINISHED") return true;

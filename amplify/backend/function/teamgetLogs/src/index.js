@@ -19,6 +19,7 @@ import {
   CloudTrailClient,
   StartQueryCommand,
   DescribeQueryCommand,
+  CancelQueryCommand,
 } from "@aws-sdk/client-cloudtrail"
 import { sessionCaller, isAuthorized, buildStatement, queryWindow } from "./session.js";
 
@@ -46,8 +47,8 @@ const updateSessionMutation = /* GraphQL */ `
 `;
 
 const deleteSessionMutation = /* GraphQL */ `
-  mutation DeleteSessions($input: DeleteSessionsInput!) {
-    deleteSessions(input: $input) {
+  mutation DeleteSessions($input: DeleteSessionsInput!, $condition: ModelSessionsConditionInput) {
+    deleteSessions(input: $input, condition: $condition) {
       id
     }
   }
@@ -136,8 +137,10 @@ const runQuery = async (statement, deadline) => {
     }
     if (Date.now() + 2000 > deadline) {
       // Stop before the function times out, which would replay the whole batch
-      // and start every query again.
-      console.log("query", queryId, "still running - giving up");
+      // and start every query again. The next view starts a fresh query, so do
+      // not leave this one running.
+      console.log("query", queryId, "still running - cancelling");
+      await client.send(new CancelQueryCommand({ EventDataStore: EventDataStore, QueryId: queryId }));
       return { queryStatus: "TIMED_OUT" };
     }
     await sleep(1000);
@@ -150,9 +153,18 @@ const processSession = async (image, deadline) => {
   const { getRequests: request } = await callAppSync(getRequestQuery, { id });
   if (!request || !isAuthorized(image, request)) {
     // Remove the row so it cannot sit on the id and block the people who are
-    // allowed to read this session.
+    // allowed to read this session. The row may already have been replaced by
+    // one of theirs, so only the row this event is about is removed: expireAt
+    // is set by the resolver from the time the row was created.
     console.log("Caller", sessionCaller(image), "may not read activity for request", id, "- removing row");
-    await callAppSync(deleteSessionMutation, { input: { id } });
+    try {
+      await callAppSync(deleteSessionMutation, {
+        input: { id },
+        condition: { expireAt: { eq: Number(image.expireAt?.N) } },
+      });
+    } catch (err) {
+      console.log("Row for request", id, "was already removed or replaced");
+    }
     return;
   }
   const now = new Date();

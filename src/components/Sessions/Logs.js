@@ -22,11 +22,12 @@ import { getSessionLogs, fetchLogs, getSession, deleteSessionLogs } from "../Sha
 import "../../index.css";
 import { CSVLink } from "react-csv";
 import { csvSafe } from "../Shared/Csv";
-import { summarize, needsRefresh, isRoleAssumption, VIEWS } from "../Shared/Activity";
+import { summarize, needsRefresh, VIEWS } from "../Shared/Activity";
 
 // Events are fetched a page (1,000) at a time; stop here and say so rather than
 // load an unbounded session into the browser.
-const MAX_PAGES = 20;
+const MAX_PAGES = 40;
+const MAX_EVENTS = 20000;
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 180000;
 
@@ -265,18 +266,36 @@ function Logs(props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Ask teamgetLogs to run the query. Someone else may have asked for the same
+  // session at the same moment, in which case their row serves both.
+  async function requestQuery() {
+    try {
+      await getSessionLogs(id);
+    } catch (err) {
+      const exists = (err?.errors || []).some((e) => /ConditionalCheckFailed/.test(e.errorType || ""));
+      if (!exists) throw err;
+    }
+  }
+
   // Wait for teamgetLogs to run the query and write its status to the row.
   async function waitForQuery(current) {
     const deadline = Date.now() + POLL_TIMEOUT_MS;
     let missing = 0;
+    let retried = false;
     while (Date.now() < deadline) {
       if (loadId.current !== current) return null;
       const row = await getSession(id);
       if (row && row.queryStatus) return row;
-      // The row is removed when the caller is not the requester, an approver
-      // of the request, or an auditor.
       missing = row ? 0 : missing + 1;
-      if (missing >= 3) throw new Error("You are not allowed to view the activity of this session.");
+      if (missing >= 3) {
+        // teamgetLogs removes the row when the caller is not the requester, an
+        // approver of the request, or an auditor. A row can also vanish when
+        // another viewer refreshes, so ask once more before concluding that.
+        if (retried) throw new Error("You are not allowed to view the activity of this session.");
+        retried = true;
+        missing = 0;
+        await requestQuery();
+      }
       await sleep(POLL_INTERVAL_MS);
     }
     throw new Error("The activity query did not finish in time. Try again in a few minutes.");
@@ -288,18 +307,11 @@ function Logs(props) {
     setError(null);
     try {
       let row = await getSession(id);
-      if (row && (force || needsRefresh(row))) {
+      if (row && needsRefresh(row, Date.now(), force)) {
         await deleteSessionLogs(id);
         row = null;
       }
-      if (!row) {
-        try {
-          await getSessionLogs(id);
-        } catch (err) {
-          // Someone else asked for the same session at the same moment; their
-          // query serves both.
-        }
-      }
+      if (!row) await requestQuery();
       if (!row || !row.queryStatus) row = await waitForQuery(current);
       if (loadId.current !== current) return;
       setSession(row);
@@ -346,7 +358,6 @@ function Logs(props) {
   }
 
   const summary = summarize(allItems);
-  const chained = allItems.filter(isRoleAssumption);
 
   return (
     <div className="container">
@@ -366,13 +377,13 @@ function Logs(props) {
         )}
         {truncated && (
           <Alert type="warning" header="Not all activity is shown">
-            This session has more than {(MAX_PAGES * 1000).toLocaleString()} events. The most
+            This session has more than {MAX_EVENTS.toLocaleString()} events. The most
             recent are shown; query the CloudTrail Lake event data store directly for the rest.
           </Alert>
         )}
-        {chained.length > 0 && (
+        {summary.roleAssumptions > 0 && (
           <Alert type="warning" header="Another role was assumed during this session">
-            {chained.length} successful AssumeRole call{chained.length === 1 ? "" : "s"}. Actions
+            {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}. Actions
             performed with the assumed role are recorded under that role and are not listed here.
             Check the request parameters of the AssumeRole events for the role and follow it up in
             CloudTrail.
