@@ -247,6 +247,42 @@ def send_slack_notifications(
             )
 
 
+def resolve_status(event: dict) -> str:
+    """The status to notify about, from the state machine payload.
+
+    The request's status is written to the table after the payload is built, so
+    it is worked out here. A failed grant or revoke always wins, so a failure is
+    never reported as "session started" or not reported at all. targetStatus is
+    set by the Revoke machine, which also ends sessions without deleting the
+    assignment when another session still holds it.
+    """
+    if "statusError" in event:
+        return "error"
+    if event.get("targetStatus"):
+        return event["targetStatus"]
+    status = event["status"]
+    granted = (
+        (event.get("grant") or {})
+        .get("AccountAssignmentCreationStatus", {})
+        .get("Status", "")
+        == "IN_PROGRESS"
+    )
+    ended = (
+        (event.get("revoke") or {})
+        .get("AccountAssignmentDeletionStatus", {})
+        .get("Status", "")
+        == "IN_PROGRESS"
+    )
+    if ended:
+        return "ended"
+    if status in ("approved", "pending"):
+        if granted:
+            return "granted"
+        if not event["approvalRequired"]:
+            return "scheduled"
+    return status
+
+
 def lambda_handler(event: dict, context):
     ses_notifications_enabled = event.get("ses_notifications_enabled", "")
     ses_source_email = event.get("ses_source_email", "")
@@ -263,30 +299,7 @@ def lambda_handler(event: dict, context):
         return
 
     approval_required = event["approvalRequired"]
-    request_status = event["status"]
-    granted = (
-        event.get("grant", {})
-        .get("AccountAssignmentCreationStatus", {})
-        .get("Status", "")
-        == "IN_PROGRESS"
-    )
-    ended = (
-        event.get("revoke", {})
-        .get("AccountAssignmentDeletionStatus", {})
-        .get("Status", "")
-        == "IN_PROGRESS"
-    )
-    # These statuses are updated in the DDB table after the event is generated, so we update it here
-    if ended:
-        request_status = "ended"
-    if (
-        (request_status == "approved" or request_status == "pending")
-        and granted
-        and not ended
-    ):
-        request_status = "granted"
-    if not granted and not approval_required:
-        request_status = "scheduled"
+    request_status = resolve_status(event)
     event.update(
         {
             "status": request_status,

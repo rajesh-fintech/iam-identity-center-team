@@ -10,6 +10,7 @@ import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { SignatureV4 } from '@aws-sdk/signature-v4';
 import { HttpRequest } from '@aws-sdk/protocol-http';
 import { default as fetch, Request } from 'node-fetch';
+import { nextStatus } from './status.js';
 
 const { Sha256 } = crypto;
 const REGION = process.env.REGION;
@@ -84,30 +85,17 @@ const updateItem = async (id, status) => {
     const signed = await signer.sign(requestToBeSigned);
     const request = new Request(endpoint, signed);
   
-    let statusCode = 200;
-    let body;
-    let response;
-  
-    try {
-      response = await fetch(request);
-      body = await response.json();
-      console.log(body);
-      if (body.errors) statusCode = 400;
-    } catch (error) {
-      statusCode = 400;
-      body = {
-        errors: [
-          {
-            status: response.status,
-            message: error.message,
-            stack: error.stack
-          }
-        ]
-      };
+    // Throw when the status was not written, so the state machine task fails
+    // and its Retry and Catch apply. Returning a 400 here used to count as
+    // success, leaving the request in its old status.
+    const response = await fetch(request);
+    const body = await response.json();
+    console.log(body);
+    if (!response.ok || body.errors) {
+      throw new Error(`Status of request ${id} was not updated: ${JSON.stringify(body.errors || body)}`);
     }
-  
     return {
-      statusCode,
+      statusCode: 200,
       body: JSON.stringify(body)
     };
   };
@@ -115,22 +103,6 @@ const updateItem = async (id, status) => {
 export const handler = async (event) => {
     console.log(`EVENT: ${JSON.stringify(event)}`);
     const id = event.id;
-    const approval_required = event.approvalRequired;
-    let status = event.status;
-
-    if ('statusError' in event) {
-      status = "error";
-    } else if ("revoke" in event) {
-      status = "ended";
-    } else if ("grant" in event) {
-      status = "in progress";
-    } else if (status === "approved") {
-      status = "scheduled";
-    } else if (!approval_required) {
-      status = "scheduled";
-    }else if (status === "pending") {
-      status = "expired";
-    }
-    const response = await updateItem (id, status);
+    const response = await updateItem (id, nextStatus(event));
     return response;
 };

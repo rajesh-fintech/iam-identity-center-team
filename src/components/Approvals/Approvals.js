@@ -24,7 +24,7 @@ import {
   onUpdateRequests,
   onCreateRequests,
 } from "../../graphql/subscriptions";
-import { updateStatus, getRequest, getSetting, getPendingRequests } from "../Shared/RequestService";
+import { updateStatus, getRequest, getSetting, getPendingRequests, mutationError } from "../Shared/RequestService";
 import { useHistory } from "react-router-dom";
 import Status from "../Shared/Status";
 import "../../index.css";
@@ -330,6 +330,16 @@ function Approvals(props) {
             {
               type: "success",
               content: `TEAM request ${action}`,
+              dismissible: true,
+              onDismiss: () => props.addNotification([]),
+            },
+          ]);
+        }, (err) => {
+          views();
+          props.addNotification([
+            {
+              type: "error",
+              content: mutationError(err),
               dismissible: true,
               onDismiss: () => props.addNotification([]),
             },
