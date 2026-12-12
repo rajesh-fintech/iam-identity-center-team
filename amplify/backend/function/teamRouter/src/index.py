@@ -302,7 +302,7 @@ def evaluate_eligibility(request, entitlement):
             continue
         if not any(request["roleId"] == permission["id"] for permission in policy["permissions"]):
             continue
-        if int(request["time"]) > int(policy["duration"]):
+        if not 1 <= int(request["time"]) <= int(policy["duration"]):
             continue
         allowed = True
         # One covering policy that needs no approval is enough to skip it.
@@ -315,9 +315,6 @@ def evaluate_eligibility(request, entitlement):
 
 
 def get_eligibility(request, userId):
-    eligible = False
-    # Initially assume approval is required
-    approvalRequired = True
     groupIds = [group['GroupId'] for group in list_idc_group_membership(userId)]
     entitlement = getEntitlements(userId=userId, groupIds=groupIds)
     print(entitlement)

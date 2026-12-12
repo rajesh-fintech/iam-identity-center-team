@@ -259,6 +259,10 @@ class EligibilityTests(unittest.TestCase):
         self.assertIsNone(self.decide([self.DEV_8H]))
         self.assertIsNone(self.decide([]))
 
+    def test_a_duration_below_one_hour_is_refused(self):
+        self.assertIsNone(self.decide([self.PROD_8H], hours="0"))
+        self.assertIsNone(self.decide([self.PROD_8H], hours="-1"))
+
     def test_each_policy_reports_its_own_limit(self):
         items = {"u": {"Item": {"duration": "8", "accounts": [{"id": "dev"}], "ous": [], "permissions": [], "approvalRequired": True}},
                  "g": {"Item": {"duration": "1", "accounts": [{"id": "prod"}], "ous": [], "permissions": [], "approvalRequired": True}}}

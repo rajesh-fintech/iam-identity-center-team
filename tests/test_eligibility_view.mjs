@@ -30,3 +30,16 @@ test("with no covering policy the global setting applies", () => {
   assert.equal(maxDurationFor([], 9, "dev"), 9);
   assert.equal(maxDurationFor(undefined, 9, "dev"), 9);
 });
+
+test("approval is skipped only within a no-approval policy's own duration", async () => {
+  const { approvalNotRequired } = await import("../src/components/Shared/Eligibility.js");
+  const policies = [
+    { accounts: [{ id: "prod" }], permissions: [{ id: "admin" }], duration: "1", approvalRequired: false },
+    { accounts: [{ id: "prod" }], permissions: [{ id: "admin" }], duration: "8", approvalRequired: true },
+  ];
+  assert.equal(approvalNotRequired(policies, "prod", "admin", "1"), true);
+  assert.equal(approvalNotRequired(policies, "prod", "admin", "8"), false);
+  assert.equal(approvalNotRequired(policies, "dev", "admin", "1"), false);
+  assert.equal(approvalNotRequired(policies, "prod", "read", "1"), false);
+  assert.equal(approvalNotRequired(undefined, "prod", "admin", "1"), false);
+});

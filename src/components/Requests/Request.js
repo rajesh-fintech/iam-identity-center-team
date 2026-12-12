@@ -26,7 +26,7 @@ import {
   fetchPolicy,
   validateRequest,
 } from "../Shared/RequestService";
-import { maxDurationFor } from "../Shared/Eligibility";
+import { maxDurationFor, approvalNotRequired } from "../Shared/Eligibility";
 import { useHistory } from "react-router-dom";
 import { API, graphqlOperation } from "aws-amplify";
 import { onPublishPolicy } from "../../graphql/subscriptions";
@@ -322,24 +322,6 @@ function Request(props) {
     }
   }
 
-  async function checkApprovalNotRequired(account, role) {
-    let approvalNotRequired = false;
-    for (const eligibility of item) {
-      for (const acct of eligibility.accounts) {
-        if (acct.id === account) {
-          for (const perm of eligibility.permissions) {
-            if (perm.id === role) {
-              if (!eligibility.approvalRequired) {
-                approvalNotRequired = true;
-              }
-            }
-          }
-        }
-      }
-    }
-    return approvalNotRequired;
-  }
-
   function checkGroupMembership(groupIds, groupsIds) {
     for (const groupId of groupIds) {
       if (groupsIds.includes(groupId)) {
@@ -349,7 +331,7 @@ function Request(props) {
     return false;
   }
   async function checkApprovalAndApproverGroups(account, role) {
-    if (await checkApprovalNotRequired(account, role)) {
+    if (approvalNotRequired(item, account, role, duration)) {
       return true;
     }
     const account_approvers = await fetchApprovers(account, "Account");
