@@ -2,7 +2,7 @@
 // (src/components/Shared/Activity.js). Run with: node --test "tests/*.mjs"
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarize, needsRefresh, isRoleAssumption, VIEWS } from "../src/components/Shared/Activity.js";
+import { summarize, needsRefresh, isRoleAssumption, pastRetention, VIEWS } from "../src/components/Shared/Activity.js";
 
 const EVENTS = [
   { eventName: "DescribeInstances", eventSource: "ec2.amazonaws.com", awsRegion: "eu-west-1", sourceIPAddress: "198.51.100.7", readOnly: true },
@@ -58,4 +58,10 @@ test("a cached query is reused only while it is still right", () => {
   // Still waiting for teamgetLogs: leave it alone unless it is clearly stuck.
   assert.equal(needsRefresh({ createdAt: ago(1), updatedAt: ago(1) }, now), false);
   assert.equal(needsRefresh({ createdAt: ago(9), updatedAt: ago(9) }, now), true);
+});
+
+test("a session older than the event store retention is flagged", () => {
+  const now = Date.parse("2026-01-20T12:00:00.000Z");
+  assert.equal(pastRetention("2026-01-10T12:00:00.000Z", now), true);
+  assert.equal(pastRetention("2026-01-14T12:00:00.000Z", now), false);
 });

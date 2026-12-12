@@ -29,6 +29,12 @@ export function summarize(events) {
   };
 }
 
+// The retention of the event data store as deployed by TEAM. Past it, an empty
+// result means the events are gone, not that nothing was done.
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const pastRetention = (startTime, now = Date.now()) =>
+  now - Date.parse(startTime) > RETENTION_MS;
+
 export const VIEWS = {
   all: () => true,
   write: isWrite,

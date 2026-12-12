@@ -275,7 +275,9 @@ function Audit(props) {
         {or: [{ email: { eq: props.user } }, { approvers: { contains: props.user } }]}
       ]
     };
-    sessions(filter).then((items) => {
+    sessions(filter).then((result) => {
+      // The service returns an error object instead of a list when the query fails.
+      const items = Array.isArray(result) ? result : [];
       items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
       setAllItems(items);
       setTableLoading(false);
@@ -286,7 +288,7 @@ function Audit(props) {
   function approveEvent() {
     API.graphql(graphqlOperation(onUpdateRequests)).subscribe({
       next: ({ value }) => {
-        if (value.data.onUpdateRequests.status === "ended") views();
+        if (value.data.onUpdateRequests.status === "ended" || value.data.onUpdateRequests.status === "revoked") views();
       },
       error: (error) => console.warn(error),
     });

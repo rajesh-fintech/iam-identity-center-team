@@ -22,7 +22,7 @@ import { getSessionLogs, fetchLogs, getSession, deleteSessionLogs } from "../Sha
 import "../../index.css";
 import { CSVLink } from "react-csv";
 import { csvSafe } from "../Shared/Csv";
-import { summarize, needsRefresh, VIEWS } from "../Shared/Activity";
+import { summarize, needsRefresh, pastRetention, VIEWS } from "../Shared/Activity";
 
 // Events are fetched a page (1,000) at a time; stop here and say so rather than
 // load an unbounded session into the browser.
@@ -258,8 +258,12 @@ function Logs(props) {
     selection: {},
   });
 
+  // Access that has not started has no activity to query.
+  const notStarted = props.item.status === "scheduled";
+
   useEffect(() => {
-    load(false);
+    if (notStarted) setTableLoading(false);
+    else load(false);
     return () => {
       loadId.current += 1;
     };
@@ -375,6 +379,18 @@ function Logs(props) {
             the query again.
           </Alert>
         )}
+        {notStarted && (
+          <Alert type="info" header="This access has not started">
+            Activity is available once the elevated access begins.
+          </Alert>
+        )}
+        {!error && !tableLoading && !notStarted && pastRetention(props.item.startTime) && (
+          <Alert type="warning" header="Activity may no longer be available">
+            This session started more than 7 days ago. The CloudTrail Lake event data store keeps
+            events for its retention period (7 days as deployed by TEAM), so events older than
+            that are missing here even though they happened.
+          </Alert>
+        )}
         {truncated && (
           <Alert type="warning" header="Not all activity is shown">
             This session has more than {MAX_EVENTS.toLocaleString()} events. The most
@@ -420,6 +436,7 @@ function Logs(props) {
                     ariaLabel="Run the activity query again"
                     onClick={() => load(true)}
                     loading={tableLoading}
+                    disabled={notStarted}
                   />
                   <div>
                     <Button
