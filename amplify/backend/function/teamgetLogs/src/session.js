@@ -40,7 +40,9 @@ const INGESTION_DELAY_MS = 15 * 60 * 1000;
  */
 export const sessionDurationMs = (duration) => {
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(duration || "");
-  if (!match || !(match[1] || match[2] || match[3])) return HOUR_MS;
+  // Unknown: assume the longest session, so nothing the credentials could
+  // still do falls outside the query.
+  if (!match || !(match[1] || match[2] || match[3])) return MAX_SESSION_MS;
   const ms = ((+match[1] || 0) * 3600 + (+match[2] || 0) * 60 + (+match[3] || 0)) * 1000;
   return Math.min(Math.max(ms, HOUR_MS), MAX_SESSION_MS);
 };
@@ -51,6 +53,8 @@ export const sessionDurationMs = (duration) => {
  * CloudTrail has had time to deliver their events.
  */
 export const queryWindow = (request, now = new Date()) => {
+  // new Date(null) is 1970, which would scan the whole event data store.
+  if (typeof request.startTime !== "string" || !request.startTime) throw new Error("Invalid time range");
   const start = new Date(request.startTime);
   const ended = request.endTime ? new Date(request.endTime) : null;
   const end = ended ? new Date(ended.getTime() + sessionDurationMs(request.session_duration)) : now;

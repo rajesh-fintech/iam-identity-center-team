@@ -15,7 +15,8 @@ export const isDenied = (event) => DENIED.test(event.errorCode || "");
 export const isRoleAssumption = (event) =>
   event.eventSource === "sts.amazonaws.com" && /^AssumeRole/.test(event.eventName || "") && !isFailed(event);
 
-export function summarize(events) {
+export function summarize(allEvents) {
+  const events = (allEvents || []).filter(Boolean);
   const distinct = (field) => new Set(events.map((e) => e[field]).filter(Boolean)).size;
   return {
     total: events.length,
@@ -54,11 +55,13 @@ const STUCK_AFTER_MS = 5 * 60 * 1000;
 const MIN_REFRESH_INTERVAL_MS = 60 * 1000;
 
 export function needsRefresh(session, now = Date.now(), force = false) {
-  if (force) {
-    const finished = session.queryStatus === "FINISHED";
-    return !finished || now - Date.parse(session.updatedAt) > MIN_REFRESH_INTERVAL_MS;
-  }
   const age = now - Date.parse(session.updatedAt || session.createdAt || 0);
+  // A timestamp that cannot be read, or one ahead of this clock, says nothing
+  // about how fresh the result is: run the query again.
+  if (!Number.isFinite(age) || age < 0) return true;
+  if (force) {
+    return session.queryStatus !== "FINISHED" || age > MIN_REFRESH_INTERVAL_MS;
+  }
   if (!session.queryStatus) return age > STUCK_AFTER_MS;
   if (session.queryStatus !== "FINISHED") return true;
   return session.complete !== true && age > STALE_AFTER_MS;

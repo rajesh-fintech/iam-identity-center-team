@@ -309,12 +309,18 @@ function Logs(props) {
     const current = (loadId.current += 1);
     setTableLoading(true);
     setError(null);
+    setSession(null);
+    setTruncated(false);
     try {
       let row = await getSession(id);
+      // The view may have been closed, or refreshed again, while waiting: do
+      // not start a query nobody will look at.
+      if (loadId.current !== current) return;
       if (row && needsRefresh(row, Date.now(), force)) {
         await deleteSessionLogs(id);
         row = null;
       }
+      if (loadId.current !== current) return;
       if (!row) await requestQuery();
       if (!row || !row.queryStatus) row = await waitForQuery(current);
       if (loadId.current !== current) return;
@@ -328,7 +334,7 @@ function Logs(props) {
       do {
         const page = await fetchLogs({ id, nextToken });
         if (loadId.current !== current) return;
-        events = events.concat(page.items || []);
+        events = events.concat((page.items || []).filter(Boolean));
         nextToken = page.nextToken;
         pages += 1;
         setAllItems(events);
@@ -393,8 +399,8 @@ function Logs(props) {
         )}
         {truncated && (
           <Alert type="warning" header="Not all activity is shown">
-            This session has more than {MAX_EVENTS.toLocaleString()} events. The most
-            recent are shown; query the CloudTrail Lake event data store directly for the rest.
+            This session has more events than are loaded here (up to{" "}
+            {MAX_EVENTS.toLocaleString()}). The most recent are shown; query the CloudTrail Lake event data store directly for the rest.
           </Alert>
         )}
         {summary.roleAssumptions > 0 && (
@@ -440,7 +446,7 @@ function Logs(props) {
                   />
                   <div>
                     <Button
-                      disabled={allItems.length === 0}
+                      disabled={allItems.length === 0 || tableLoading}
                       variant="primary"
                       onClick={() => csvLink.current.link.click()}
                       iconName="download"

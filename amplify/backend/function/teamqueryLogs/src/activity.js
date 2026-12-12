@@ -47,10 +47,18 @@ const FIELDS = [
   "requestParameters",
   "resources",
 ];
-const FIELD_BY_LOWER = Object.fromEntries(FIELDS.map((f) => [f.toLowerCase(), f]));
+const FIELD_BY_LOWER = new Map(FIELDS.map((f) => [f.toLowerCase(), f]));
 // Request parameters can be large (inline policies, user data); the table only
 // needs enough to see what was targeted.
 const MAX_VALUE_LENGTH = 2000;
+
+const cut = (text) => {
+  if (text.length <= MAX_VALUE_LENGTH) return text;
+  // Do not end on the first half of a surrogate pair.
+  const last = text.charCodeAt(MAX_VALUE_LENGTH - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? MAX_VALUE_LENGTH - 1 : MAX_VALUE_LENGTH;
+  return `${text.slice(0, end)}…`;
+};
 
 /**
  * One CloudTrail Lake result row (a list of single-key maps) as a Logs object.
@@ -58,12 +66,12 @@ const MAX_VALUE_LENGTH = 2000;
  */
 const toEvent = (row) => {
   const event = {};
-  for (const cell of row) {
-    for (const [key, value] of Object.entries(cell)) {
-      const field = FIELD_BY_LOWER[key.toLowerCase()];
+  for (const cell of row || []) {
+    for (const [key, value] of Object.entries(cell || {})) {
+      const field = FIELD_BY_LOWER.get(key.toLowerCase());
       if (!field || value === null || value === undefined || value === "") continue;
       if (field === "readOnly") event.readOnly = String(value).toLowerCase() === "true";
-      else event[field] = String(value).length > MAX_VALUE_LENGTH ? `${String(value).slice(0, MAX_VALUE_LENGTH)}…` : String(value);
+      else event[field] = cut(String(value));
     }
   }
   return event;

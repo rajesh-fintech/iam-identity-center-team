@@ -118,32 +118,48 @@ const recordResult = (request, window, result) =>
       approver_ids: request.approver_ids,
       accountId: request.accountId,
       role: request.role,
-      startTime: window.start.toISOString(),
-      endTime: window.end.toISOString(),
-      complete: window.complete,
+      // No window when the request's times could not be read.
+      ...(window
+        ? { startTime: window.start.toISOString(), endTime: window.end.toISOString(), complete: window.complete }
+        : {}),
       ...result,
     },
   });
 
+const cancelQuery = async (queryId) => {
+  try {
+    await client.send(new CancelQueryCommand({ EventDataStore: EventDataStore, QueryId: queryId }));
+  } catch (err) {
+    console.log("query", queryId, "could not be cancelled", err);
+  }
+};
+
 const runQuery = async (statement, deadline) => {
+  // Do not start (and pay for) a query there is no time left to wait for.
+  if (Date.now() + 2000 > deadline) return { queryStatus: "TIMED_OUT" };
   const started = await client.send(new StartQueryCommand({ QueryStatement: statement }));
   const queryId = started.QueryId;
-  for (;;) {
-    const status = await get_query_status(queryId);
-    if (status === "FINISHED") return { queryId, queryStatus: status };
-    if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(status)) {
-      console.log("query", queryId, "ended with status", status);
-      return { queryStatus: status };
+  try {
+    for (;;) {
+      const status = await get_query_status(queryId);
+      if (status === "FINISHED") return { queryId, queryStatus: status };
+      if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(status)) {
+        console.log("query", queryId, "ended with status", status);
+        return { queryStatus: status };
+      }
+      if (Date.now() + 2000 > deadline) {
+        // Stop before the function times out, which would replay the whole
+        // batch and start every query again. The next view starts a fresh
+        // query, so do not leave this one running.
+        console.log("query", queryId, "still running - cancelling");
+        await cancelQuery(queryId);
+        return { queryStatus: "TIMED_OUT" };
+      }
+      await sleep(1000);
     }
-    if (Date.now() + 2000 > deadline) {
-      // Stop before the function times out, which would replay the whole batch
-      // and start every query again. The next view starts a fresh query, so do
-      // not leave this one running.
-      console.log("query", queryId, "still running - cancelling");
-      await client.send(new CancelQueryCommand({ EventDataStore: EventDataStore, QueryId: queryId }));
-      return { queryStatus: "TIMED_OUT" };
-    }
-    await sleep(1000);
+  } catch (err) {
+    await cancelQuery(queryId);
+    throw err;
   }
 };
 
@@ -157,10 +173,11 @@ const processSession = async (image, deadline) => {
     // one of theirs, so only the row this event is about is removed: expireAt
     // is set by the resolver from the time the row was created.
     console.log("Caller", sessionCaller(image), "may not read activity for request", id, "- removing row");
+    const expireAt = Number(image.expireAt?.N);
     try {
       await callAppSync(deleteSessionMutation, {
         input: { id },
-        condition: { expireAt: { eq: Number(image.expireAt?.N) } },
+        condition: { expireAt: Number.isFinite(expireAt) ? { eq: expireAt } : { attributeExists: false } },
       });
     } catch (err) {
       console.log("Row for request", id, "was already removed or replaced");
@@ -168,9 +185,10 @@ const processSession = async (image, deadline) => {
     return;
   }
   const now = new Date();
-  const window = queryWindow(request, now);
+  let window;
   let result;
   try {
+    window = queryWindow(request, now);
     result = await runQuery(buildStatement(EventDataStore, request, now), deadline);
   } catch (err) {
     console.log("Error querying activity for request", id, err);

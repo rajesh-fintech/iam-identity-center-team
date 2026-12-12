@@ -235,22 +235,17 @@ test("a query that is polled until it finishes is recorded as finished", async (
 
 test("a query still running at the deadline is cancelled and recorded as TIMED_OUT", async () => {
   statuses = ["RUNNING"];
-  // 5 s are held back for the write, so this leaves no time to wait.
-  await run([record()], context(5000));
+  // 5 s are held back for the write and 2 s are needed to start a query, so
+  // this is just enough to start one and not enough to see it finish.
+  await run([record()], context(7500));
   assert.deepEqual(
     sent("CancelQuery").map((s) => s.input),
     [{ EventDataStore: "eds-1234", QueryId: "query-1" }]
   );
-  assert.equal(sent("DescribeQuery").length, 1);
+  assert.equal(sent("DescribeQuery").length >= 1, true);
   const [{ variables }] = ops("updateSessions");
   assert.equal(variables.input.queryStatus, "TIMED_OUT");
   assert.equal("queryId" in variables.input, false);
-});
-
-test("a query that finishes on the first check is kept even when the deadline has passed", async () => {
-  await run([record()], context(0));
-  assert.equal(sent("CancelQuery").length, 0);
-  assert.equal(ops("updateSessions")[0].variables.input.queryId, "query-1");
 });
 
 test("without a Lambda context the handler still runs", async () => {
@@ -262,7 +257,6 @@ test("without a Lambda context the handler still runs", async () => {
 
 test(
   "a query is not started once the invocation has no time left to wait for it",
-  { todo: "index.js:129 - StartQuery runs before the deadline is looked at: with BatchSize 100 every row after the time is spent starts a billed query that is cancelled at once and shown as TIMED_OUT" },
   async () => {
     statuses = ["RUNNING"];
     await run([record(), record(), record()], context(0));
@@ -272,7 +266,6 @@ test(
 
 test(
   "a query whose status check throws is cancelled, not left running",
-  { todo: "index.js:132 - DescribeQuery throwing (throttling) is caught at index.js:175 and recorded as FAILED, but the started query keeps running and its id is dropped" },
   async () => {
     const onSend = state.onSend;
     state.onSend = (name, input) => {
@@ -287,7 +280,6 @@ test(
 
 test(
   "a request whose time range cannot be read still gets a FAILED status on its row",
-  { todo: "index.js:172 - queryWindow() is called outside the try: it throws, nothing is written to the row, and the browser polls for 3 minutes before giving up" },
   async () => {
     requests["req-1"] = { ...REQUEST, endTime: "2026-01-05T11:00:00+01:00:30" };
     await run([record()]);
@@ -297,7 +289,6 @@ test(
 
 test(
   "an unauthorized row without expireAt is not deleted on a null condition",
-  { todo: "index.js:163 - Number(undefined) is NaN, which JSON turns into { expireAt: { eq: null } }" },
   async () => {
     await run([record({ owner: { S: "idc_mallory@example.com" }, expireAt: undefined })]);
     const [{ variables }] = ops("deleteSessions");

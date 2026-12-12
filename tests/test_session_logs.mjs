@@ -18,6 +18,7 @@ const REQUEST = {
   role: "ReadOnly",
   startTime: "2026-01-05T09:00:00.000Z",
   endTime: "2026-01-05T11:00:00.000Z",
+  session_duration: "PT1H",
   approver_ids: ["idc_lead@example.com"],
 };
 
@@ -134,8 +135,9 @@ test("the window runs past the end by the permission set session duration", () =
   assert.equal(sessionDurationMs("PT1H30M"), 5400 * 1000);
   assert.equal(sessionDurationMs("PT15M"), 3600 * 1000);
   assert.equal(sessionDurationMs("PT99H"), 12 * 3600 * 1000);
+  // Unknown: assume the longest session rather than miss activity.
   for (const missing of [undefined, null, "", "PT", "12h", "P1D"]) {
-    assert.equal(sessionDurationMs(missing), 3600 * 1000);
+    assert.equal(sessionDurationMs(missing), 12 * 3600 * 1000);
   }
   const sql = buildStatement("eds-1", { ...REQUEST, session_duration: "PT8H" });
   assert.match(sql, /eventTime < '2026-01-05T19:00:00\.000Z'/);

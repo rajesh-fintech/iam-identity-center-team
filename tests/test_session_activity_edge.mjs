@@ -145,9 +145,10 @@ test("the session duration falls back or is clamped for anything unusual", () =>
   assert.equal(sessionDurationMs("PT5M"), HOUR);
   assert.equal(sessionDurationMs("PT13H"), 12 * HOUR);
   assert.equal(sessionDurationMs("PT99999999999999999999999H"), 12 * HOUR);
-  assert.equal(sessionDurationMs("PT4H\n"), HOUR);
-  assert.equal(sessionDurationMs(4), HOUR);
-  assert.equal(sessionDurationMs({}), HOUR);
+  // Not a duration at all: assume the longest session.
+  assert.equal(sessionDurationMs("PT4H\n"), 12 * HOUR);
+  assert.equal(sessionDurationMs(4), 12 * HOUR);
+  assert.equal(sessionDurationMs({}), 12 * HOUR);
 });
 
 test("a window is never reported complete while the session is open", () => {
@@ -170,7 +171,6 @@ test("an end time before the start time gives an empty, complete window", () => 
 
 test(
   "a request without a start time is rejected rather than queried from 1970",
-  { todo: "session.js:54 - new Date(null) is the epoch, so startTime null/0/false builds a statement that scans the whole event data store (billed by data scanned)" },
   () => {
     for (const startTime of [null, 0, false]) {
       assert.throws(() => queryWindow({ ...REQUEST, startTime }, NOW), /Invalid time range/, String(startTime));
@@ -180,7 +180,6 @@ test(
 
 test(
   "an unknown session duration assumes the longest session, not the shortest",
-  { todo: "session.js:43 - a missing or unparseable session_duration is taken as 1 hour: credentials of a 12-hour permission set stay valid for 11 hours the query never covers, and the session is marked complete so it is never queried again" },
   () => {
     for (const duration of [null, undefined, "", "PT1.5H", "pt4h", "P1D", "4"]) {
       assert.equal(sessionDurationMs(duration), 12 * HOUR, String(duration));
@@ -272,7 +271,6 @@ test("empty rows and non-string values do not break the page", () => {
 
 test(
   "a column named like an Object.prototype member is ignored like any unknown column",
-  { todo: "activity.js:63 - FIELD_BY_LOWER is a plain object, so 'constructor', 'toString', '__proto__'... are found on its prototype and the value is stored under a junk key" },
   () => {
     const row = JSON.parse('[{"constructor":"a"},{"toString":"b"},{"__proto__":"c"},{"hasOwnProperty":"d"},{"eventName":"Kept"}]');
     assert.deepEqual(toEvent(row), { eventName: "Kept" });
@@ -281,7 +279,6 @@ test(
 
 test(
   "a malformed row is skipped instead of failing the whole page",
-  { todo: "activity.js:61 - a null row or null cell throws a TypeError, which fails getLogs for every event of the session" },
   () => {
     assert.deepEqual(toEvent(null), {});
     assert.deepEqual(toEvent([null, { eventName: "Kept" }]), { eventName: "Kept" });
@@ -290,7 +287,6 @@ test(
 
 test(
   "a value is not cut in the middle of a character",
-  { todo: "activity.js:66 - slice(0, 2000) can split a surrogate pair and return a lone surrogate" },
   () => {
     const value = "a".repeat(1999) + "\u{1F600}" + "tail";
     assert.equal(toEvent([{ requestParameters: value }]).requestParameters.isWellFormed(), true);
@@ -326,7 +322,6 @@ test("the summary copes with empty and sparse events", () => {
 
 test(
   "a null event in the page does not break the summary",
-  { todo: "Activity.js:19 - LogsPage.items is [Logs] with nullable members; summarize([null]) throws during render and takes the whole view down" },
   () => {
     assert.equal(summarize([null, { readOnly: false }]).writes, 1);
   }
@@ -355,7 +350,6 @@ test("refresh decisions for the ordinary cases at their boundaries", () => {
 
 test(
   "a forced refresh of a finished row with no readable updatedAt runs the query",
-  { todo: "Activity.js:53 - Date.parse(undefined) is NaN and NaN > 60000 is false, so the refresh button does nothing, for ever" },
   () => {
     const now = Date.parse("2026-01-06T00:00:00.000Z");
     for (const updatedAt of [undefined, null, "", "not a date"]) {
@@ -366,7 +360,6 @@ test(
 
 test(
   "a row with an unreadable timestamp is treated as stale, not as fresh for ever",
-  { todo: "Activity.js:55 - an unparseable updatedAt makes age NaN: a row with no status is never taken as stuck and an incomplete session is never refreshed" },
   () => {
     const now = Date.parse("2026-01-06T00:00:00.000Z");
     assert.equal(needsRefresh({ updatedAt: "not a date" }, now), true);
@@ -376,7 +369,6 @@ test(
 
 test(
   "a row stamped later than the browser's clock can still be refreshed by hand",
-  { todo: "Activity.js:53 - with the browser clock behind the server, now - updatedAt is negative and a forced refresh is ignored until the clock catches up plus a minute" },
   () => {
     const now = Date.parse("2026-01-06T00:00:00.000Z");
     const row = { queryStatus: "FINISHED", complete: false, updatedAt: new Date(now + 10 * MINUTE).toISOString() };
