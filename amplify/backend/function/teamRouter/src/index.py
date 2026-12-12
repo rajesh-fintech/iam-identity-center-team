@@ -324,7 +324,7 @@ def get_eligibility(request, userId):
     decision = evaluate_eligibility(request, entitlement)
     if decision is None:
         return eligibility_error(request)
-    return decision          
+    return decision
 
 def check_settings():
     settings = get_settings()

@@ -194,7 +194,6 @@ def handler(event, context):
     groupIds = event["groupIds"]
     username = event["username"]
     eligibility = []
-    maxDuration = 0
     
     print("Id: ", event["id"])
     
