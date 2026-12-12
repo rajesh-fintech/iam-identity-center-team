@@ -26,6 +26,7 @@ import {
   fetchPolicy,
   validateRequest,
 } from "../Shared/RequestService";
+import { maxDurationFor, approvalNotRequired } from "../Shared/Eligibility";
 import { useHistory } from "react-router-dom";
 import { API, graphqlOperation } from "aws-amplify";
 import { onPublishPolicy } from "../../graphql/subscriptions";
@@ -65,6 +66,9 @@ function Request(props) {
   const [mgmtPs, setMgmtPs] = useState([]);
 
   const [maxDuration, setMaxDuration] = useState(9);
+  // The global limit from Settings; maxDuration is the limit for the current
+  // account and role, never above this.
+  const [settingsMaxDuration, setSettingsMaxDuration] = useState(9);
   const [ticketRequired, setTicketRequired] = useState(true);
   const [approvalRequired, setApprovalRequired] = useState(true);
 
@@ -93,15 +97,9 @@ function Request(props) {
     );
   }
 
-  async function getDuration(accountId) {
+  function getDuration(accountId, roleId) {
     setDuration("");
-    const duration = item.map((data) => {
-      data.accounts.map((account, index) => {
-        if (account.id == accountId) {
-          setMaxDuration(data.duration);
-        }
-      });
-    });
+    setMaxDuration(maxDurationFor(item, settingsMaxDuration, accountId, roleId));
   }
 
   async function getPermissions(accountId) {
@@ -152,6 +150,7 @@ function Request(props) {
     getSetting("settings").then((data) => {
       if (data !== null) {
         setMaxDuration(parseInt(data.duration));
+        setSettingsMaxDuration(parseInt(data.duration));
         setTicketRequired(data.ticketNo);
         setApprovalRequired(data.approval);
       }
@@ -323,24 +322,6 @@ function Request(props) {
     }
   }
 
-  async function checkApprovalNotRequired(account, role) {
-    let approvalNotRequired = false;
-    for (const eligibility of item) {
-      for (const acct of eligibility.accounts) {
-        if (acct.id === account) {
-          for (const perm of eligibility.permissions) {
-            if (perm.id === role) {
-              if (!eligibility.approvalRequired) {
-                approvalNotRequired = true;
-              }
-            }
-          }
-        }
-      }
-    }
-    return approvalNotRequired;
-  }
-
   function checkGroupMembership(groupIds, groupsIds) {
     for (const groupId of groupIds) {
       if (groupsIds.includes(groupId)) {
@@ -350,7 +331,7 @@ function Request(props) {
     return false;
   }
   async function checkApprovalAndApproverGroups(account, role) {
-    if (await checkApprovalNotRequired(account, role)) {
+    if (approvalNotRequired(item, account, role, duration)) {
       return true;
     }
     const account_approvers = await fetchApprovers(account, "Account");
@@ -472,6 +453,7 @@ function Request(props) {
                 onChange={(event) => {
                   setRoleError();
                   setRole(event.detail.selectedOption);
+                  getDuration(account.value, event.detail.selectedOption.value);
                 }}
                 selectedAriaLabel="selected"
               />

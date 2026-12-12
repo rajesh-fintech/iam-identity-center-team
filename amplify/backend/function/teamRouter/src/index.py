@@ -79,7 +79,6 @@ def get_settings():
 
 def getEntitlements(userId, groupIds):
     eligibility = []
-    maxDuration = 0
     for id in [userId] + groupIds:
         if not id:
             continue
@@ -87,8 +86,6 @@ def getEntitlements(userId, groupIds):
         if "Item" not in entitlement.keys():
             continue
         duration = entitlement['Item']['duration']
-        if int(duration) > maxDuration:
-            maxDuration = int(duration)
         policy = {}
         policy['accounts'] = entitlement['Item']['accounts']
         
@@ -98,7 +95,7 @@ def getEntitlements(userId, groupIds):
             
         policy['permissions'] = entitlement['Item']['permissions']
         policy['approvalRequired'] = entitlement['Item']['approvalRequired']
-        policy['duration'] = str(maxDuration)
+        policy['duration'] = str(int(duration))
         
         eligibility.append(policy)
 
@@ -288,34 +285,43 @@ def eligibility_error(request):
             }
     updateRequest(input)
     
+def evaluate_eligibility(request, entitlement):
+    """Decide a request against the user's eligibility policies.
+
+    Only policies that cover the requested account and permission set count,
+    and each is held to its own maximum duration. A policy that allows eight
+    hours on a development account says nothing about production, and a
+    one-hour policy that needs no approval does not make an eight-hour request
+    approval-free. Returns {"approval": bool}, or None if no covering policy
+    allows the requested duration.
+    """
+    allowed = False
+    approval_required = True
+    for policy in entitlement:
+        if not any(request["accountId"] == account["id"] for account in policy["accounts"]):
+            continue
+        if not any(request["roleId"] == permission["id"] for permission in policy["permissions"]):
+            continue
+        if not 1 <= int(request["time"]) <= int(policy["duration"]):
+            continue
+        allowed = True
+        # One covering policy that needs no approval is enough to skip it.
+        if not policy["approvalRequired"]:
+            approval_required = False
+    if not allowed:
+        print("Error - not eligible for this account and permission set for the requested duration")
+        return None
+    return {"approval": approval_required}
+
+
 def get_eligibility(request, userId):
-    eligible = False
-    # Initially assume approval is required
-    approvalRequired = True
     groupIds = [group['GroupId'] for group in list_idc_group_membership(userId)]
     entitlement = getEntitlements(userId=userId, groupIds=groupIds)
     print(entitlement)
-    max_duration_error = True
-    for eligibility in entitlement:
-        if int(request["time"]) <= int(eligibility["duration"]):
-            max_duration_error = False
-        for account in eligibility["accounts"]:
-            if request["accountId"] ==  account["id"]:
-                for permission in eligibility["permissions"]:
-                    if request["roleId"] == permission["id"]:
-                        eligible = True
-                        # Only need a single eligibility to not require approval to
-                        # bypass approval for this request.
-                        if not eligibility["approvalRequired"]:
-                            approvalRequired = False
-
-    if max_duration_error:
-        print("Error - Invalid Duration")
-        return eligibility_error(request) 
-    if eligible:
-        return {"approval": approvalRequired}
-    else:
-        return eligibility_error(request)          
+    decision = evaluate_eligibility(request, entitlement)
+    if decision is None:
+        return eligibility_error(request)
+    return decision
 
 def check_settings():
     settings = get_settings()
