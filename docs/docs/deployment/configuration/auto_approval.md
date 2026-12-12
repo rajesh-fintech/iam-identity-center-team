@@ -20,7 +20,12 @@ All of the following must hold. The first failure sends the request to the appro
 4. The duration is no longer than the policy's **maximum duration**.
 5. The start time is no more than the policy's **maximum start ahead** away. Requests scheduled further out go to a human, because the ticket is checked at request time, not at start time.
 6. The ticket number field contains **exactly one** key matching the **ticket key pattern** (a full Jira URL works).
-7. The Jira issue exists under that same key (a moved issue does not count), is not in a *Done* status category, and is **assigned to the requester**. The requester's TEAM email must exactly match the assignee's Jira email, so the assignee's email must be visible to the Jira account TEAM uses.
+7. The ticket has not already auto-approved **auto-approved requests per ticket** other requests (default 1). Further requests on the same ticket go to the approvers.
+8. The Jira issue exists under that same key (a moved issue does not count), is not in a *Done* status category, and is **assigned to the requester**. The requester's email in IAM Identity Center must exactly match the assignee's Jira email, so the assignee's email must be visible to the Jira account TEAM uses.
+9. The Jira issue was **reported by someone other than the requester**, unless **tickets raised by the requester** is allowed in Settings. Without this, anyone who can create a ticket and assign it to themselves could approve their own access.
+10. If **ticket statuses that allow auto-approval** is set, the issue is in one of those statuses.
+
+Auto-approval is only as strong as the Jira workflow behind it. For access that needs a second person, set **ticket statuses that allow auto-approval** to a status that only an approver can move a ticket into, keep **tickets raised by the requester** off, and restrict the **ticket key pattern** to the project that workflow belongs to.
 
 Any error (Jira unreachable, secret missing, unexpected response) is treated as a failed check.
 
@@ -59,6 +64,9 @@ In **Administration > Settings**:
 | Auto-approval | Master switch. Off means every request follows the normal approval flow. |
 | Ticket key pattern | Regular expression for one ticket key, e.g. `PROJ-[1-9][0-9]*` or `(OPS\|SEC)-[0-9]+`. Defaults to any Jira-style key. |
 | Ticket approval label | Optional label added to the issue on auto-approval. |
+| Ticket statuses that allow auto-approval | Optional comma-separated Jira status names. Empty accepts any status that is not done. |
+| Tickets raised by the requester | Off by default: the ticket's reporter must not be the requester. |
+| Auto-approved requests per ticket | How many requests one ticket can auto-approve. Defaults to 1. |
 
 ### 3. Policies
 
