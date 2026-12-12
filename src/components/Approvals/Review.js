@@ -21,6 +21,7 @@ import Status from "../Shared/Status";
 import Details from "../Shared/Details";
 import "../../index.css";
 import { CSVLink } from "react-csv";
+import { csvSafe } from "../Shared/Csv";
 
 const COLUMN_DEFINITIONS = [
   {
@@ -336,7 +337,7 @@ function Review(props) {
                     Download
                   </Button>
                   <CSVLink
-                    data={allItems}
+                    data={csvSafe(allItems)}
                     filename="approvals.csv"
                     className="hidden"
                     ref={csvLink}
