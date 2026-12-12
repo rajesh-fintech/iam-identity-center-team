@@ -334,6 +334,18 @@
               "Resource": {
                 "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:TEAM-ticket-validation-??????"
               }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "sqs:SendMessage"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "StreamFailureQueue",
+                  "Arn"
+                ]
+              }
             }
           ]
         }
@@ -372,10 +384,18 @@
         }
       }
     },
+    "StreamFailureQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
     "LambdaEventSourceMappingrequests": {
       "Type": "AWS::Lambda::EventSourceMapping",
       "DependsOn": [
         "LambdaTriggerPolicyrequests",
+        "lambdaexecutionpolicy",
         "LambdaExecutionRole"
       ],
       "Properties": {
@@ -388,6 +408,16 @@
         },
         "BisectBatchOnFunctionError": true,
         "MaximumRetryAttempts": 3,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "StreamFailureQueue",
+                "Arn"
+              ]
+            }
+          }
+        },
         "FunctionName": {
           "Fn::GetAtt": [
             "LambdaFunction",

@@ -37,6 +37,13 @@
           "StartAt": "Grant Permission",
           "States": {
             "DynamoDB UpdateStartTime": {
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "Grant Error?",
+                  "ResultPath": "$.error"
+                }
+              ],
               "Next": "Grant Error?",
               "Parameters": {
                 "ExpressionAttributeValues": {
@@ -163,6 +170,13 @@
               "Type": "Task"
             },
             "Update Request Status - in progress": {
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "DynamoDB UpdateStartTime",
+                  "ResultPath": "$.error"
+                }
+              ],
               "Next": "DynamoDB UpdateStartTime",
               "Parameters": {
                 "FunctionName.$": "$.fn_teamstatus_arn",
@@ -1143,14 +1157,22 @@
                   "Effect": "Allow",
                   "Action": [
                     "iam:Get*",
-                    "iam:List*",
+                    "iam:List*"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
                     "iam:CreateRole",
                     "iam:DeleteRole",
                     "iam:DetachRolePolicy",
                     "iam:AttachRolePolicy",
                     "iam:PutRolePolicy"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/aws-reserved/sso.amazonaws.com/*"
+                  }
                 },
                 {
                   "Effect": "Allow",
@@ -1236,12 +1258,20 @@
                   "Effect": "Allow",
                   "Action": [
                     "iam:Get*",
-                    "iam:List*",
+                    "iam:List*"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
                     "iam:CreateRole",
                     "iam:DeleteRole",
                     "iam:DetachRolePolicy"
                   ],
-                  "Resource": "*"
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:iam::*:role/aws-reserved/sso.amazonaws.com/*"
+                  }
                 },
                 {
                   "Effect": "Allow",
