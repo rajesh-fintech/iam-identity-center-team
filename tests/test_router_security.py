@@ -207,6 +207,23 @@ class FailLoudlyTests(unittest.TestCase):
     def test_a_successful_write_is_returned(self):
         self.assertEqual(self.update({"data": {"updateRequests": {"id": "req-1"}}})["data"]["updateRequests"]["id"], "req-1")
 
+    def lookup(self, code):
+        identitystore = mock.Mock()
+        identitystore.get_user_id.side_effect = self.client_error(code)
+        with mock.patch.object(router.boto3, "client", return_value=identitystore):
+            return router.get_user("dev@example.com")
+
+    def test_a_failed_user_lookup_is_raised_but_an_unknown_user_is_an_answer(self):
+        with self.assertRaises(Exception):
+            self.lookup("ThrottlingException")
+        self.assertIsNone(self.lookup("ResourceNotFoundException"))
+
+    def test_a_revoke_is_recorded_even_when_the_revoker_has_no_email(self):
+        with mock.patch.object(router, "get_email", side_effect=ValueError("No email")), \
+                mock.patch.object(router, "updateRequest") as update:
+            router.updateRevokerDetails("req-1", "idc_lead@example.com")
+        update.assert_called_once_with({"id": "req-1", "revoker": "idc_lead@example.com"})
+
     def test_a_failed_group_lookup_is_raised_not_read_as_no_groups(self):
         identitystore = mock.Mock()
         identitystore.get_paginator.return_value.paginate.side_effect = self.client_error("ThrottlingException")

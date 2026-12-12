@@ -234,7 +234,7 @@ function Request(props) {
       ]);
       history.push("/requests/view");
       props.setActiveHref("/requests/view");
-    }).catch((err) => {
+    }, (err) => {
       setSubmitLoading(false);
       props.addNotification([
         {

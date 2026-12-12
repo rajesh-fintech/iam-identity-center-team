@@ -83,6 +83,25 @@ class StateMachineTests(unittest.TestCase):
                          if "ssoadmin" in s.get("Resource", ""))
             self.assertIn("SsoAdmin.InternalServerException", state["Retry"][0]["ErrorEquals"])
 
+    def test_specific_retriers_come_before_the_catch_all(self):
+        # States.TaskFailed matches almost everything; listed first it would
+        # shadow the longer retry meant for Lambda service errors.
+        for name, definition in MACHINES.items():
+            for state_name, state in definition["States"].items():
+                firsts = [r["ErrorEquals"][0] for r in state.get("Retry", [])]
+                if "States.TaskFailed" in firsts:
+                    self.assertEqual(firsts[-1], "States.TaskFailed", f"{name}: {state_name}")
+
+    def test_a_status_that_cannot_be_written_is_notified_in_every_machine(self):
+        for name, definition in MACHINES.items():
+            for state_name, state in definition["States"].items():
+                if state.get("Parameters", {}).get("FunctionName.$") == "$.fn_teamstatus_arn":
+                    self.assertTrue(state.get("Catch"), f"{name}: {state_name} has no Catch")
+        for name in ("ScheduleStateMachine", "ApprovalStateMachine"):
+            states = MACHINES[name]["States"]
+            self.assertEqual(states["Notify Status Error"]["Next"], "Status Update Failed")
+            self.assertEqual(states["Status Update Failed"]["Type"], "Fail")
+
     def test_a_failed_status_write_is_retried(self):
         for name, definition in MACHINES.items():
             for state_name, state in definition["States"].items():

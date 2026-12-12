@@ -194,12 +194,6 @@
               "ResultPath": "$.lastTaskResult",
               "Retry": [
                 {
-                  "ErrorEquals": ["States.TaskFailed"],
-                  "IntervalSeconds": 3,
-                  "BackoffRate": 2,
-                  "MaxAttempts": 4
-                },
-                {
                   "BackoffRate": 2,
                   "ErrorEquals": [
                     "Lambda.ServiceException",
@@ -209,6 +203,12 @@
                   ],
                   "IntervalSeconds": 2,
                   "MaxAttempts": 6
+                },
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
                 }
               ],
               "Type": "Task"
@@ -342,7 +342,41 @@
               "Default": "Pass",
               "Type": "Choice"
             },
+            "Notify Status Error": {
+              "Comment": "The request's status could not be written, so it is stuck in its previous status. Tell people, then fail the execution so it shows as failed.",
+              "Next": "Status Update Failed",
+              "Parameters": {
+                "FunctionName.$": "$.fn_teamnotifications_arn",
+                "Payload.$": "$"
+              },
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "ResultPath": "$.lastTaskResult",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "Status Update Failed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "Type": "Task"
+            },
+            "Status Update Failed": {
+              "Type": "Fail",
+              "Error": "StatusUpdateFailed",
+              "Cause": "The request status could not be written"
+            },
             "Update Request Status - scheduled": {
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "Notify Status Error",
+                  "ResultPath": "$.statusError"
+                }
+              ],
               "Next": "Notify Requester Scheduled",
               "Parameters": {
                 "FunctionName.$": "$.fn_teamstatus_arn",
@@ -351,12 +385,6 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.lastTaskResult",
               "Retry": [
-                {
-                  "ErrorEquals": ["States.TaskFailed"],
-                  "IntervalSeconds": 3,
-                  "BackoffRate": 2,
-                  "MaxAttempts": 4
-                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [
@@ -367,6 +395,12 @@
                   ],
                   "IntervalSeconds": 2,
                   "MaxAttempts": 6
+                },
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
                 }
               ],
               "Type": "Task"
@@ -782,12 +816,6 @@
               "ResultPath": "$.lastTaskResult",
               "Retry": [
                 {
-                  "ErrorEquals": ["States.TaskFailed"],
-                  "IntervalSeconds": 3,
-                  "BackoffRate": 2,
-                  "MaxAttempts": 4
-                },
-                {
                   "BackoffRate": 2,
                   "ErrorEquals": [
                     "Lambda.ServiceException",
@@ -797,6 +825,12 @@
                   ],
                   "IntervalSeconds": 2,
                   "MaxAttempts": 6
+                },
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
                 }
               ],
               "Type": "Task"
@@ -909,7 +943,41 @@
               "Default": "Pass",
               "Type": "Choice"
             },
+            "Notify Status Error": {
+              "Comment": "The request's status could not be written, so it is stuck in its previous status. Tell people, then fail the execution so it shows as failed.",
+              "Next": "Status Update Failed",
+              "Parameters": {
+                "FunctionName.$": "$.fn_teamnotifications_arn",
+                "Payload.$": "$"
+              },
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "ResultPath": "$.lastTaskResult",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "Status Update Failed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "Type": "Task"
+            },
+            "Status Update Failed": {
+              "Type": "Fail",
+              "Error": "StatusUpdateFailed",
+              "Cause": "The request status could not be written"
+            },
             "Update Request Status": {
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "Notify Status Error",
+                  "ResultPath": "$.statusError"
+                }
+              ],
               "Next": "Update Status Field",
               "Parameters": {
                 "FunctionName.$": "$.fn_teamstatus_arn",
@@ -918,12 +986,6 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.Payload",
               "Retry": [
-                {
-                  "ErrorEquals": ["States.TaskFailed"],
-                  "IntervalSeconds": 3,
-                  "BackoffRate": 2,
-                  "MaxAttempts": 4
-                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [
@@ -934,6 +996,12 @@
                   ],
                   "IntervalSeconds": 2,
                   "MaxAttempts": 6
+                },
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
                 }
               ],
               "Type": "Task"

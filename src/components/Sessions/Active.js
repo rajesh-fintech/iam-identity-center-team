@@ -368,7 +368,7 @@ function Active(props) {
           onDismiss: () => props.addNotification([]),
         },
       ]);
-    }).catch((err) => {
+    }, (err) => {
       views();
       props.addNotification([
         {

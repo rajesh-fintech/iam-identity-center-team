@@ -224,6 +224,11 @@ def get_user(username):
             return
     except ClientError as e:
         print(e.response['Error']['Message'])
+        # "No such user" is an answer. Anything else (throttling, a service
+        # error) is not: raise so the record is retried, rather than start a
+        # workflow with no user id that then cannot grant or revoke.
+        if e.response['Error']['Code'] != 'ResourceNotFoundException':
+            raise
 
 
 def invoke_approval_sm(request, sm_arn, notification_config, team_config):
@@ -557,7 +562,13 @@ def updateApproverDetails(request_id,username):
     updateRequest(input)
 
 def updateRevokerDetails(request_id,username):
-    revoker = get_email(username)
+    try:
+        revoker = get_email(username)
+    except ValueError as error:
+        # A revoke goes ahead whoever asked for it; record the id the API
+        # stamped when the revoker has no email in Identity Center.
+        print(f"Revoker email not found, recording the username: {error}")
+        revoker = username
     input = {
             'id': request_id,
             'revoker': revoker
