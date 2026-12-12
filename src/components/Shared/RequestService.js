@@ -288,26 +288,29 @@ export async function fetchPolicy(args) {
 
 
 // Mutations
-export async function updateStatus(data) {
-  try {
-    const req = await API.graphql(
-      graphqlOperation(updateRequests, { input: data })
-    );
-    return req.data.updateRequests;
-  } catch (err) {
-    console.log("error updating status");
+// These two throw when the API refuses the change, so the caller can say so.
+// The API enforces the allowed status changes: approving a request someone
+// else already actioned, or revoking one that already ended, is refused.
+export function mutationError(err) {
+  const error = err?.errors?.[0];
+  if (/ConditionalCheckFailed/.test(error?.errorType || "")) {
+    return "The request has changed since this page was loaded. Refresh and try again.";
   }
+  return error?.message || err?.message || "The request could not be saved.";
+}
+
+export async function updateStatus(data) {
+  const req = await API.graphql(
+    graphqlOperation(updateRequests, { input: data })
+  );
+  return req.data.updateRequests;
 }
 
 export async function requestTeam(data) {
-  try {
-    const req = await API.graphql(
-      graphqlOperation(createRequests, { input: data })
-    );
-    return req.data.createRequests.id;
-  } catch (err) {
-    console.log("error creating request");
-  }
+  const req = await API.graphql(
+    graphqlOperation(createRequests, { input: data })
+  );
+  return req.data.createRequests.id;
 }
 export async function getSessionLogs(data) {
   try {

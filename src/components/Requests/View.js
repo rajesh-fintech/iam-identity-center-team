@@ -16,7 +16,7 @@ import {
   Select,
 } from "@awsui/components-react";
 import { useCollection } from "@awsui/collection-hooks";
-import { getUserRequests, updateStatus, getSetting } from "../Shared/RequestService";
+import { getUserRequests, updateStatus, getSetting, mutationError } from "../Shared/RequestService";
 import { API, graphqlOperation } from "aws-amplify";
 import { onUpdateRequests, onCreateRequests} from "../../graphql/subscriptions";
 import Status from "../Shared/Status";
@@ -354,6 +354,16 @@ function View(props) {
         {
           type: "success",
           content: "TEAM request cancelled",
+          dismissible: true,
+          onDismiss: () => props.addNotification([]),
+        },
+      ]);
+    }).catch((err) => {
+      views();
+      props.addNotification([
+        {
+          type: "error",
+          content: mutationError(err),
           dismissible: true,
           onDismiss: () => props.addNotification([]),
         },

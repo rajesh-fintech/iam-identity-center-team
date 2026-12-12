@@ -97,7 +97,7 @@
               "ResultPath": "$.grant",
               "Retry": [
                 {
-                  "ErrorEquals": ["SsoAdmin.ConflictException", "ConflictException", "SsoAdmin.ThrottlingException", "ThrottlingException", "ServiceUnavailable", "InternalServerError"],
+                  "ErrorEquals": ["SsoAdmin.ConflictException", "ConflictException", "SsoAdmin.ThrottlingException", "ThrottlingException", "SsoAdmin.InternalServerException", "SsoAdmin.SdkClientException", "ServiceUnavailable", "InternalServerError"],
                   "IntervalSeconds": 3,
                   "BackoffRate": 2,
                   "MaxAttempts": 5
@@ -167,6 +167,14 @@
                 "StateMachineArn.$": "$.revoke_sm"
               },
               "Resource": "arn:aws:states:::states:startExecution",
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "IntervalSeconds": 5,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 6
+                }
+              ],
               "Type": "Task"
             },
             "Update Request Status - in progress": {
@@ -185,6 +193,12 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.lastTaskResult",
               "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
+                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [
@@ -266,6 +280,14 @@
                 "StateMachineArn.$": "$.grant_sm"
               },
               "Resource": "arn:aws:states:::states:startExecution",
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "IntervalSeconds": 5,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 6
+                }
+              ],
               "Type": "Task"
             },
             "Notify Requester Scheduled": {
@@ -329,6 +351,12 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.lastTaskResult",
               "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
+                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [
@@ -519,6 +547,14 @@
               },
               "Resource": "arn:aws:states:::dynamodb:getItem",
               "ResultPath": "$.data",
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "IntervalSeconds": 5,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 6
+                }
+              ],
               "Type": "Task"
             },
             "DynamoDB Update EndTime": {
@@ -653,11 +689,18 @@
                 {
                   "NumericGreaterThan": 0,
                   "Variable": "$.overlapScan.Count",
-                  "Next": "Notify Requester Session Ended"
+                  "Next": "Mark Ended"
                 }
               ],
               "Default": "Revoke Permission",
               "Type": "Choice"
+            },
+            "Mark Ended": {
+              "Comment": "The session is over whether the assignment was deleted or left in place for an overlapping session. Say so explicitly; the status and notification functions otherwise infer it from the presence of the revoke result.",
+              "Type": "Pass",
+              "Result": "ended",
+              "ResultPath": "$.targetStatus",
+              "Next": "Notify Requester Session Ended"
             },
             "Revoke Permission": {
               "Catch": [
@@ -669,7 +712,7 @@
                   "ResultPath": "$.statusError"
                 }
               ],
-              "Next": "Notify Requester Session Ended",
+              "Next": "Mark Ended",
               "Parameters": {
                 "InstanceArn.$": "$.instanceARN",
                 "PermissionSetArn.$": "$.roleId",
@@ -682,7 +725,7 @@
               "ResultPath": "$.revoke",
               "Retry": [
                 {
-                  "ErrorEquals": ["SsoAdmin.ConflictException", "ConflictException", "SsoAdmin.ThrottlingException", "ThrottlingException", "ServiceUnavailable", "InternalServerError"],
+                  "ErrorEquals": ["SsoAdmin.ConflictException", "ConflictException", "SsoAdmin.ThrottlingException", "ThrottlingException", "SsoAdmin.InternalServerException", "SsoAdmin.SdkClientException", "ServiceUnavailable", "InternalServerError"],
                   "IntervalSeconds": 3,
                   "BackoffRate": 2,
                   "MaxAttempts": 5
@@ -707,7 +750,7 @@
                   "And": [
                     {
                       "StringEquals": "revoked",
-                      "Variable": "$.data.Item.status.S "
+                      "Variable": "$.data.Item.status.S"
                     },
                     {
                       "IsPresent": true,
@@ -721,6 +764,15 @@
               "Type": "Choice"
             },
             "Update Request Status": {
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "Notify Error",
+                  "ResultPath": "$.statusError"
+                }
+              ],
               "Next": "Revoke Error?",
               "Parameters": {
                 "FunctionName.$": "$.fn_teamstatus_arn",
@@ -729,6 +781,12 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.lastTaskResult",
               "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
+                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [
@@ -860,6 +918,12 @@
               "Resource": "arn:aws:states:::lambda:invoke",
               "ResultPath": "$.Payload",
               "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 3,
+                  "BackoffRate": 2,
+                  "MaxAttempts": 4
+                },
                 {
                   "BackoffRate": 2,
                   "ErrorEquals": [

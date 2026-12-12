@@ -21,7 +21,7 @@ import {
 } from "@awsui/components-react";
 import { useCollection } from "@awsui/collection-hooks";
 import { useHistory } from "react-router-dom";
-import { getActiveSessions, updateStatus, getSetting} from "../Shared/RequestService";
+import { getActiveSessions, updateStatus, getSetting, mutationError } from "../Shared/RequestService";
 import { API, graphqlOperation } from "aws-amplify";
 import { onUpdateRequests } from "../../graphql/subscriptions";
 import Status from "../Shared/Status";
@@ -364,6 +364,16 @@ function Active(props) {
         {
           type: "success",
           content: "Elevated access revoked",
+          dismissible: true,
+          onDismiss: () => props.addNotification([]),
+        },
+      ]);
+    }).catch((err) => {
+      views();
+      props.addNotification([
+        {
+          type: "error",
+          content: mutationError(err),
           dismissible: true,
           onDismiss: () => props.addNotification([]),
         },
