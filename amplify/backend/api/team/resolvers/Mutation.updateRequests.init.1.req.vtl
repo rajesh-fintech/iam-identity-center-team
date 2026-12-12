@@ -19,6 +19,11 @@ $util.qr($ctx.stash.defaultValues.put("updatedAt", $updatedAt))
 			$util.error('Invalid input')
 		#end
 	#end
+	## The rules below are written as conditions on the DynamoDB update. Refuse
+	## the request outright if the generated resolver has not provided the list.
+	#if( $util.isNull($ctx.stash.conditions) )
+		$util.error('Invalid state')
+	#end
 	#set( $newStatus = $ctx.args.input.status )
 	#if( $util.isNull($newStatus) || !$util.matches("^(approved|rejected|revoked|cancelled)$", $newStatus) )
 		$util.error('Invalid input')

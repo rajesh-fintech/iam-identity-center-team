@@ -114,6 +114,18 @@ class RequestIsUpdatedTests(unittest.TestCase):
         details.assert_called_once_with("req-1", "idc_lead@example.com")
 
 
+class ProcessRecordTests(unittest.TestCase):
+    def test_requester_without_identity_center_email_becomes_an_error(self):
+        image = {"status": {"S": "pending"}, "username": {"S": "idc_ghost@example.com"},
+                 "id": {"S": "req-1"}, "accountId": {"S": "111111111111"}, "roleId": {"S": "arn:ps"}}
+        with mock.patch.object(router, "get_email", side_effect=ValueError("No email")), \
+                mock.patch.object(router, "updateRequest") as update, \
+                mock.patch.object(router, "invoke_approval_sm") as start:
+            router.process_record(image)
+        update.assert_called_once_with({"id": "req-1", "status": "error"})
+        start.assert_not_called()
+
+
 class GetEmailTests(unittest.TestCase):
     def identitystore(self, emails):
         client = mock.Mock()

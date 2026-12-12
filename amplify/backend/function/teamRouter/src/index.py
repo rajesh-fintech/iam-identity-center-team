@@ -601,9 +601,10 @@ def query_appsync(query, variables):
     return response["data"]
 
 
+# Reads the byApproverAndStatus index, so only auto-approved requests are read.
 LIST_AUTO_APPROVED = """
-    query ListRequests($filter: ModelRequestsFilterInput, $nextToken: String) {
-        listRequests(filter: $filter, limit: 1000, nextToken: $nextToken) {
+    query AutoApproved($approverId: String!, $filter: ModelrequestsFilterInput, $nextToken: String) {
+        requestByApproverAndStatus(approverId: $approverId, filter: $filter, limit: 1000, nextToken: $nextToken) {
             items { id ticketNo }
             nextToken
         }
@@ -617,12 +618,10 @@ def count_auto_approvals(ticket_key, pattern, request_id):
     next_token = None
     while True:
         data = query_appsync(LIST_AUTO_APPROVED, {
-            "filter": {
-                "approverId": {"eq": auto_approval.APPROVER_ID},
-                "ticketNo": {"contains": ticket_key},
-            },
+            "approverId": auto_approval.APPROVER_ID,
+            "filter": {"ticketNo": {"contains": ticket_key}},
             "nextToken": next_token,
-        })["listRequests"]
+        })["requestByApproverAndStatus"]
         for item in data.get("items") or []:
             # "contains" also matches longer keys (ABC-1 in ABC-12); compare the parsed key.
             if item["id"] != request_id and auto_approval.find_ticket_key(pattern, item.get("ticketNo")) == ticket_key:
@@ -705,7 +704,15 @@ def process_record(data):
     status = data["status"]["S"]
     username = data["username"]["S"]
     request_id = data["id"]["S"]
-    if request_is_updated(status,data,username,request_id):
+    try:
+        updated = request_is_updated(status,data,username,request_id)
+    except ValueError as error:
+        # No Identity Center user or email for the requester, approver or revoker.
+        # Fail the request visibly instead of retrying and leaving it pending.
+        print(f"Error - {error}")
+        updateRequest({'id': request_id, 'status': 'error'})
+        return
+    if updated:
         settings = check_settings()
         approval_required = settings["approval_required"]
         notification_config = settings["notification_config"]

@@ -386,20 +386,21 @@ class TryAutoApproveTests(unittest.TestCase):
 class CountAutoApprovalsTests(unittest.TestCase):
     def test_counts_exact_key_on_other_requests_across_pages(self):
         pages = [
-            {"listRequests": {"items": [
+            {"requestByApproverAndStatus": {"items": [
                 {"id": "req-1", "ticketNo": "PROJ-42"},          # the request being decided
                 {"id": "req-2", "ticketNo": "see PROJ-42"},      # counts
                 {"id": "req-3", "ticketNo": "PROJ-421"},         # longer key, not this ticket
             ], "nextToken": "t1"}},
-            {"listRequests": {"items": [
+            {"requestByApproverAndStatus": {"items": [
                 {"id": "req-4", "ticketNo": "https://jira/browse/PROJ-42"},  # counts
                 {"id": "req-5", "ticketNo": None},
             ], "nextToken": None}},
         ]
         with mock.patch.object(router, "query_appsync", side_effect=pages) as query:
             self.assertEqual(router.count_auto_approvals("PROJ-42", "PROJ-[1-9][0-9]*", "req-1"), 2)
-        first_filter = query.call_args_list[0].args[1]["filter"]
-        self.assertEqual(first_filter["approverId"], {"eq": aa.APPROVER_ID})
+        first = query.call_args_list[0].args[1]
+        self.assertEqual(first["approverId"], aa.APPROVER_ID)
+        self.assertEqual(first["filter"], {"ticketNo": {"contains": "PROJ-42"}})
         self.assertEqual(query.call_args_list[1].args[1]["nextToken"], "t1")
 
 

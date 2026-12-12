@@ -114,7 +114,7 @@ const get_query_status = async (queryId) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const processSession = async (image) => {
+const processSession = async (image, deadline) => {
   const id = image.id?.S;
   if (!id) return;
   const { getRequests: request } = await callAppSync(getRequestQuery, { id });
@@ -140,15 +140,25 @@ const processSession = async (image) => {
       console.log("query", queryId, "ended with status", status);
       return;
     }
+    if (Date.now() + 2000 > deadline) {
+      // Stop before the function times out, which would replay the whole batch
+      // and start every query again.
+      console.log("query", queryId, "still running - giving up on session", id);
+      return;
+    }
     await sleep(1000);
   }
 };
 
-export const handler = async (event) => {
+// Longest a single query is waited for.
+const MAX_QUERY_WAIT_MS = 120000;
+
+export const handler = async (event, context) => {
+  const invocationEnd = Date.now() + (context?.getRemainingTimeInMillis?.() ?? 240000) - 5000;
   for (const record of event["Records"]) {
     const image = record["dynamodb"]["NewImage"];
     try {
-      await processSession(image);
+      await processSession(image, Math.min(invocationEnd, Date.now() + MAX_QUERY_WAIT_MS));
     } catch (err) {
       // One bad row must not block or replay the rest of the batch.
       console.log("Error processing session", image?.id?.S, err);

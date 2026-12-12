@@ -48,6 +48,11 @@ else
 fi
 unset secretJson cognitoUserpoolClient
 
+if [ -z "$secretArn" ]; then
+  echo "Failed to store the machine authentication credentials in AWS Secrets Manager" >&2
+  exit 1
+fi
+
 echo "token_endpoint=\"https://$cognitoUserpoolDomain.auth.$REGION.amazoncognito.com/oauth2/token\""
 echo "graph_endpoint=\"$graphEndpoint\""
 echo "Client id and secret stored in AWS Secrets Manager: $secretArn"

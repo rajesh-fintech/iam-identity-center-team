@@ -22,7 +22,7 @@ const USER = { mode: AuthType.AMAZON_COGNITO_USER_POOLS, jwt: { "cognito:usernam
 const AUDITOR = { mode: AuthType.AMAZON_COGNITO_USER_POOLS, jwt: { ...USER.jwt, "cognito:username": "idc_audit@example.com", username: "idc_audit@example.com", "cognito:groups": ["Auditors"] } };
 const LAMBDA = { mode: AuthType.AWS_IAM, jwt: {} };
 
-function render(file, input, caller = USER) {
+function render(file, input, caller = USER, stash = { conditions: [] }) {
   // The simulator runs patterns on JavaScript's RegExp, which has no
   // \p{IsAlphabetic}; AppSync itself uses Java. Swap the two existing
   // first-character checks for an ASCII class so the rest can be exercised.
@@ -31,7 +31,7 @@ function render(file, input, caller = USER) {
     .replaceAll("\\p{IsAlphabetic}\\p{Digit}", "A-Za-z0-9");
   const template = new VelocityTemplate({ path: file, content }, simulator);
   const out = template.render(
-    { arguments: { input }, source: {}, stash: { conditions: [] }, result: {}, prevResult: {} },
+    { arguments: { input }, source: {}, stash, result: {}, prevResult: {} },
     { requestAuthorizationMode: caller.mode, jwt: caller.jwt, headers: {}, sourceIp: "127.0.0.1", iamToken: caller.mode === AuthType.AWS_IAM ? { username: "teamRouter", userArn: "arn:aws:sts::111111111111:assumed-role/teamRouter/x", accountId: "111111111111", cognitoIdentityPoolId: "", cognitoIdentityId: "", cognitoIdentityAuthType: "", cognitoIdentityAuthProvider: "" } : undefined },
     { fieldNodes: [], fragments: {}, path: { key: "x" } }
   );
@@ -76,6 +76,11 @@ test("a user cannot move a request to a backend-only status", () => {
   for (const status of ["scheduled", "in progress", "pending", "ended", "error", "expired", "Approved", "approved "]) {
     refused(render(UPDATE, { id: "r1", status }));
   }
+});
+
+test("a user update is refused if the condition list is missing", () => {
+  refused(render(UPDATE, { id: "r1", status: "approved" }, USER, {}));
+  refused(render(UPDATE, { id: "r1", status: "cancelled" }, USER, {}));
 });
 
 test("a user update must carry a status", () => {

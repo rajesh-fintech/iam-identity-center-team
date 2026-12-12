@@ -6,7 +6,8 @@
 // Spreadsheet applications run a cell that starts with one of these characters
 // as a formula. Justifications, comments and ticket numbers are free text typed
 // by requesters, so exported cells are prefixed with a quote to keep them text.
-const FORMULA_START = /^[=+\-@\t\r]/;
+// Leading whitespace is ignored by spreadsheets, so it is ignored here too.
+const FORMULA_START = /^\s*[=+\-@]/;
 
 export function csvSafeValue(value) {
   if (typeof value === "string" && FORMULA_START.test(value)) {
