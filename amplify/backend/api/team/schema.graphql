@@ -125,6 +125,8 @@ type sessions
   role: String
   approver_ids: [String]
   queryId: String
+  # Set by the createSessions resolver from the caller's token, never by the client.
+  auditor: Boolean
   expireAt: AWSTimestamp @ttl
 }
 type Approvers
@@ -179,6 +181,11 @@ type Settings
   autoApprovalEnabled: Boolean
   ticketKeyPattern: String
   ticketApprovalLabel: String
+  # Auto-approval ticket rules. ticketRequiredStatuses is a comma-separated list of
+  # Jira status names; empty accepts any status that is not done.
+  ticketRequiredStatuses: String
+  ticketAllowSelfReported: Boolean
+  ticketMaxAutoApprovals: String
 }
 type data @aws_iam @aws_cognito_user_pools {
   name: String

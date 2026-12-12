@@ -29,7 +29,31 @@ cognitoUserpoolClientId=$(aws cognito-idp list-user-pool-clients --region $REGIO
 cognitoUserpoolClient=$(aws cognito-idp describe-user-pool-client --region $REGION --user-pool-id $cognitoUserpoolId --client-id $cognitoUserpoolClientId --output json | jq -r '.UserPoolClient')
 graphEndpoint=$(aws appsync list-graphql-apis --region $REGION --output json | jq -r '.graphqlApis[] | select(.name | contains("team-main")) | .uris.GRAPHQL')
 
+secretName="TEAM-machine-auth"
+
+# The client secret grants administrator access to the TEAM API. It is never
+# printed: it is written to AWS Secrets Manager, and only the location is shown.
+secretJson=$(echo "$cognitoUserpoolClient" | jq -c \
+  --arg token_endpoint "https://$cognitoUserpoolDomain.auth.$REGION.amazoncognito.com/oauth2/token" \
+  --arg graph_endpoint "$graphEndpoint" \
+  '{token_endpoint: $token_endpoint, graph_endpoint: $graph_endpoint, client_id: .ClientId, client_secret: .ClientSecret}')
+
+if aws secretsmanager describe-secret --region $REGION --secret-id "$secretName" >/dev/null 2>&1; then
+  secretArn=$(aws secretsmanager put-secret-value --region $REGION --secret-id "$secretName" \
+    --secret-string file:///dev/stdin --query ARN --output text <<< "$secretJson")
+else
+  secretArn=$(aws secretsmanager create-secret --region $REGION --name "$secretName" \
+    --description "TEAM machine authentication client credentials (administrator access to the TEAM API)" \
+    --secret-string file:///dev/stdin --query ARN --output text <<< "$secretJson")
+fi
+unset secretJson cognitoUserpoolClient
+
+if [ -z "$secretArn" ]; then
+  echo "Failed to store the machine authentication credentials in AWS Secrets Manager" >&2
+  exit 1
+fi
+
 echo "token_endpoint=\"https://$cognitoUserpoolDomain.auth.$REGION.amazoncognito.com/oauth2/token\""
 echo "graph_endpoint=\"$graphEndpoint\""
-echo "client_id=$(echo $cognitoUserpoolClient | jq .ClientId)"
-echo "client_secret=$(echo $cognitoUserpoolClient | jq .ClientSecret)"
+echo "Client id and secret stored in AWS Secrets Manager: $secretArn"
+echo "Read them with: aws secretsmanager get-secret-value --region $REGION --secret-id $secretName --query SecretString --output text"

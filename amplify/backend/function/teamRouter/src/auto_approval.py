@@ -12,8 +12,15 @@ Checks, in order:
   * the duration is above zero and within the policy's maxDuration;
   * the start time is readable and no more than maxStartAhead hours away;
   * the ticket field contains exactly one key matching ticketKeyPattern;
+  * the ticket has not already backed ticketMaxAutoApprovals (default 1)
+    auto-approved requests;
   * the ticket exists in Jira under that same key, is not in a Done status
-    category, and is assigned to the requester (exact email match).
+    category, and is assigned to the requester (exact email match);
+  * the ticket was reported by someone other than the requester, unless
+    ticketAllowSelfReported is on, so that a requester cannot raise a ticket,
+    assign it to themselves and have it approve their own access;
+  * if ticketRequiredStatuses is set, the ticket is in one of those statuses
+    (for example a status only an approver can move the ticket into).
 
 The evaluation is pure apart from the injected callables, so it can be unit
 tested without AWS or Jira.
@@ -73,16 +80,34 @@ def policy_covers(policy, request, accounts_for_ou):
 
 def find_ticket_key(pattern, ticket_field):
     """The single ticket key in the field, or None if there is not exactly one."""
-    keys = set(re.findall(rf"\b({pattern})\b", ticket_field or ""))
+    # finditer, not findall: a pattern with its own groups, such as (OPS|SEC)-[0-9]+,
+    # would make findall return tuples instead of the whole key.
+    keys = {m.group(1) for m in re.finditer(rf"\b({pattern})\b", ticket_field or "")}
     return keys.pop() if len(keys) == 1 else None
 
 
-def evaluate(request, settings, policies, accounts_for_ou, check_ticket, now=None):
+def required_statuses(settings):
+    """Lower-cased Jira status names from the comma-separated setting."""
+    raw = settings.get("ticketRequiredStatuses") or ""
+    return {name.strip().lower() for name in str(raw).split(",") if name.strip()}
+
+
+def max_auto_approvals(settings):
+    """How many auto-approved requests one ticket may back; at least 1."""
+    try:
+        return max(1, int(settings.get("ticketMaxAutoApprovals") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def evaluate(request, settings, policies, accounts_for_ou, check_ticket, now=None, prior_approvals=None):
     """Decide whether `request` may be auto-approved.
 
     policies: AutoApprovalPolicy items for the requester's groups.
     accounts_for_ou(ou_id) -> [{"id": ...}]
     check_ticket(key, requester_email) -> (ok: bool, reason: str); may raise.
+    prior_approvals(key) -> number of other requests already auto-approved on
+        this ticket; may raise.
     """
     if not settings.get("autoApprovalEnabled"):
         return Decision(False, "auto-approval is turned off")
@@ -129,6 +154,15 @@ def evaluate(request, settings, policies, accounts_for_ou, check_ticket, now=Non
     if key is None:
         return Decision(False, "ticket field does not contain exactly one ticket key", policy_name)
 
+    if prior_approvals is not None:
+        limit = max_auto_approvals(settings)
+        try:
+            used = prior_approvals(key)
+        except Exception as error:  # fail closed if the history cannot be read
+            return Decision(False, f"ticket history check failed: {error}", policy_name, key)
+        if used >= limit:
+            return Decision(False, f"{key} has already been used for {used} auto-approved request(s)", policy_name, key)
+
     try:
         ok, reason = check_ticket(key, email)
     except Exception as error:  # fail closed on any ticket-system error
@@ -172,9 +206,9 @@ class JiraClient:
         matches = [u.get("accountId") for u in users if (u.get("emailAddress") or "").lower() == email]
         return matches[0] if len(matches) == 1 else None
 
-    def check(self, key, requester_email):
+    def check(self, key, requester_email, required_statuses=(), allow_self_reported=False):
         issue = self._request(
-            "GET", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": "status,assignee"}
+            "GET", f"/rest/api/3/issue/{urllib.parse.quote(key)}", {"fields": "status,assignee,reporter"}
         )
         if issue is None:
             return False, f"{key} was not found"
@@ -188,6 +222,8 @@ class JiraClient:
             raise TicketError(f"unexpected Jira response for {key}") from None
         if category == "done":
             return False, f"{key} is {status.get('name')}"
+        if required_statuses and (status.get("name") or "").strip().lower() not in required_statuses:
+            return False, f"{key} is {status.get('name')}, which is not a status that allows auto-approval"
         assignee = issue["fields"].get("assignee")
         if not assignee:
             return False, f"{key} is unassigned"
@@ -196,6 +232,12 @@ class JiraClient:
             return False, f"no unique Jira user for {requester_email}"
         if assignee.get("accountId") != requester:
             return False, f"{key} is assigned to someone else"
+        if not allow_self_reported:
+            reporter = issue["fields"].get("reporter") or {}
+            if not reporter.get("accountId"):
+                return False, f"{key} has no reporter"
+            if reporter["accountId"] == requester:
+                return False, f"{key} was raised by the requester"
         return True, f"{key} is {status.get('name')} and assigned to the requester"
 
     def comment(self, key, lines):

@@ -77,6 +77,9 @@ export const onCreateSettings = /* GraphQL */ `
       autoApprovalEnabled
       ticketKeyPattern
       ticketApprovalLabel
+      ticketRequiredStatuses
+      ticketAllowSelfReported
+      ticketMaxAutoApprovals
       createdAt
       updatedAt
       __typename
@@ -105,6 +108,9 @@ export const onUpdateSettings = /* GraphQL */ `
       autoApprovalEnabled
       ticketKeyPattern
       ticketApprovalLabel
+      ticketRequiredStatuses
+      ticketAllowSelfReported
+      ticketMaxAutoApprovals
       createdAt
       updatedAt
       __typename
@@ -133,6 +139,9 @@ export const onDeleteSettings = /* GraphQL */ `
       autoApprovalEnabled
       ticketKeyPattern
       ticketApprovalLabel
+      ticketRequiredStatuses
+      ticketAllowSelfReported
+      ticketMaxAutoApprovals
       createdAt
       updatedAt
       __typename

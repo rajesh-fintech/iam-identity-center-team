@@ -7,18 +7,38 @@ $util.qr($ctx.stash.defaultValues.put("updatedAt", $updatedAt))
     	$util.error('Invalid input')
 #end
 
-#if($ctx.args.input.status)
-#foreach($argName in $ctx.args.input.keySet())
-    	#if(!$util.matches("\b(status|comment|id|revokeComment)\b", $argName))
-        	$util.error('Invalid input')
-    	#end
+## Callers signed with IAM are the TEAM Lambda functions (router, status,
+## auto-approval); they write backend-owned fields and are not restricted here.
+## Everyone else is an end user and may only make one of four status changes.
+## approverId and revokerId are always stamped from the caller's identity and
+## can never be supplied, and each change is conditional on the stored status,
+## so a request cannot be approved twice, re-opened, or moved back to scheduled.
+#if( $util.authType() != "IAM Authorization" )
+	#foreach($argName in $ctx.args.input.keySet())
+		#if(!$util.matches("^(status|comment|id|revokeComment)$", $argName))
+			$util.error('Invalid input')
+		#end
 	#end
-#end
-
-#if ($util.matches("\b(approved|rejected)\b", $ctx.args.input.status))
-	$util.qr($ctx.args.input.put("approverId", $ctx.identity.username))
-#elseif ($ctx.args.input.status == "revoked")
-	$util.qr($ctx.args.input.put("revokerId", $ctx.identity.username))
+	## The rules below are written as conditions on the DynamoDB update. Refuse
+	## the request outright if the generated resolver has not provided the list.
+	#if( $util.isNull($ctx.stash.conditions) )
+		$util.error('Invalid state')
+	#end
+	#set( $newStatus = $ctx.args.input.status )
+	#if( $util.isNull($newStatus) || !$util.matches("^(approved|rejected|revoked|cancelled)$", $newStatus) )
+		$util.error('Invalid input')
+	#end
+	#if( $newStatus == "approved" || $newStatus == "rejected" )
+		$util.qr($ctx.args.input.put("approverId", $ctx.identity.username))
+		$util.qr($ctx.stash.conditions.add({"status": {"eq": "pending"}}))
+		## An approver can never action their own request.
+		$util.qr($ctx.stash.conditions.add({"username": {"ne": $ctx.identity.username}}))
+	#elseif( $newStatus == "revoked" )
+		$util.qr($ctx.args.input.put("revokerId", $ctx.identity.username))
+		$util.qr($ctx.stash.conditions.add({"or": [{"status": {"eq": "approved"}}, {"status": {"eq": "scheduled"}}, {"status": {"eq": "in progress"}}]}))
+	#else
+		$util.qr($ctx.stash.conditions.add({"status": {"eq": "pending"}}))
+	#end
 #end
 $util.toJson({
   "version": "2018-05-29",

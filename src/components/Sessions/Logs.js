@@ -21,6 +21,7 @@ import {
 } from "../../graphql/subscriptions";
 import "../../index.css";
 import { CSVLink } from "react-csv";
+import { csvSafe } from "../Shared/Csv";
 
 const COLUMN_DEFINITIONS = [
   {
@@ -279,7 +280,7 @@ function Logs(props) {
                     Download
                   </Button>
                   <CSVLink
-                    data={allItems}
+                    data={csvSafe(allItems)}
                     filename="session_logs.csv"
                     className="hidden"
                     ref={csvLink}

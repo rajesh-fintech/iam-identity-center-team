@@ -1,0 +1,33 @@
+## Request events are delivered only to the requester and the request's
+## approvers. Auditors, who can read every request, receive all of them.
+## The filter is applied by AppSync on the published payload; an event that
+## does not carry username / approver_ids matches nobody.
+## A new request has no approver_ids yet (the router adds them), so approvers
+## hear about it through onUpdateRequests, which the application also listens to.
+#set( $callerGroups = $util.defaultIfNull($context.identity.claims.get("cognito:groups"), []) )
+#if( !$callerGroups.contains("Auditors") )
+$extensions.setSubscriptionFilter({
+        "filterGroup": [
+            {
+            "filters" : [
+                    {
+                        "fieldName" : "username",
+                        "operator" : "eq",
+                        "value" : $context.identity.username
+                    }
+            ]
+            },
+            {
+            "filters" : [
+                    {
+                        "fieldName" : "approver_ids",
+                        "operator" : "contains",
+                        "value" : $context.identity.username
+                    }
+            ]
+            }
+        ]
+    })
+#end
+
+$util.toJson($context.source["onCreateRequests"])

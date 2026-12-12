@@ -1,0 +1,30 @@
+## [Start] Initialization default values. **
+$util.qr($ctx.stash.put("defaultValues", $util.defaultIfNull($ctx.stash.defaultValues, {})))
+#set( $createdAt = $util.time.nowISO8601() )
+$util.qr($ctx.stash.defaultValues.put("id", $util.autoId()))
+$util.qr($ctx.stash.defaultValues.put("createdAt", $createdAt))
+$util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
+
+## A session row starts a CloudTrail Lake query (teamgetLogs). The row is created
+## by the browser, so nothing in it is trusted: teamgetLogs loads the request with
+## the same id and checks that the caller is its requester, one of its approvers,
+## or an auditor. "auditor" is stamped here from the caller's token and cannot be
+## supplied by the client.
+#if( $util.authType() != "IAM Authorization" )
+	#foreach($argName in $ctx.args.input.keySet())
+		#if(!$util.matches("^(id|startTime|endTime|username|accountId|role|approver_ids|expireAt)$", $argName))
+			$util.error('Invalid input')
+		#end
+	#end
+	#if( $util.isNullOrEmpty($ctx.args.input.id) )
+		$util.error('Invalid input')
+	#end
+	#set( $callerGroups = $util.defaultIfNull($ctx.identity.claims.get("cognito:groups"), []) )
+	$util.qr($ctx.args.input.put("auditor", $callerGroups.contains("Auditors")))
+#end
+
+$util.toJson({
+  "version": "2018-05-29",
+  "payload": {}
+})
+## [End] Initialization default values. **

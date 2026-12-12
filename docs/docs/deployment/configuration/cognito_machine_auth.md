@@ -32,14 +32,14 @@ The configuration to enable machine authentication against your AWS TEAM API is 
 
 ### Retrieve Machine Authentication Credentials
 
-The simplest method to retrieve the machine authentication credentials is to run the **get-machine-auth-credentials.sh** script. The script will output the following information to your terminal: 
+The simplest method to retrieve the machine authentication credentials is to run the **get-machine-auth-credentials.sh** script. The client secret grants administrator access to the TEAM API, so the script does not print it. It stores the credentials in an AWS Secrets Manager secret named `TEAM-machine-auth` in the TEAM account and prints where to find them. The secret holds:
 
 - `token_endpoint` - The oath token endpoint for the configured aws cognito pool.
 - `graph_endpoint` - The graph endpoint for the TEAM deployment.
 - `client_id` - The client id of the `machine_auth` cognito user pool client.
 - `client_secret` - The client secret of the `machine_auth` cognito user pool client.
 
-> Ensure that the named profile for the **TEAM Deployment account** has sufficient permissions before executing the **get-machine-auth-credentials.sh** script
+> Ensure that the named profile for the **TEAM Deployment account** has sufficient permissions before executing the **get-machine-auth-credentials.sh** script, including `secretsmanager:CreateSecret` and `secretsmanager:PutSecretValue`
 {: .important}
 
 ```sh
@@ -48,8 +48,7 @@ cd deployment
 # example script output
 token_endpoint="https://my.token.endpoint/oauth2/token"
 graph_endpoint="https://my.graph.endpoint/graphql"
-client_id="MyClientID"
-client_secret="MyClientSecret"
+Client id and secret stored in AWS Secrets Manager: arn:aws:secretsmanager:<region>:<account>:secret:TEAM-machine-auth-AbCdEf
 ```
 
 These credentials can then be used for accessing the TEAM graph API programmatically with the language of your choice and can also be used to configure the [terraform provider for awsteam](https://registry.terraform.io/providers/awsteam-contrib/awsteam/latest). 

@@ -63,6 +63,10 @@ function Settings(props) {
   const [ticketKeyPatternError, setTicketKeyPatternError] = useState("");
   const [ticketApprovalLabel, setTicketApprovalLabel] = useState("");
   const [ticketApprovalLabelError, setTicketApprovalLabelError] = useState("");
+  const [ticketRequiredStatuses, setTicketRequiredStatuses] = useState("");
+  const [ticketAllowSelfReported, setTicketAllowSelfReported] = useState(false);
+  const [ticketMaxAutoApprovals, setTicketMaxAutoApprovals] = useState("1");
+  const [ticketMaxAutoApprovalsError, setTicketMaxAutoApprovalsError] = useState("");
 
   function getGroups() {
     setGroupStatus("loading");
@@ -168,6 +172,10 @@ function Settings(props) {
       setTicketApprovalLabelError(`Jira labels cannot contain spaces`);
       error = true;
     }
+    if (!/^[1-9][0-9]{0,2}$/.test(ticketMaxAutoApprovals)) {
+      setTicketMaxAutoApprovalsError(`Enter a whole number from 1 to 999`);
+      error = true;
+    }
     if (slackNotificationsEnabled) {
       if (!slackToken.startsWith("xoxb")) {
         setSlackTokenError(`Enter a valid Slack bot token`);
@@ -203,6 +211,9 @@ function Settings(props) {
       setAutoApprovalEnabled(item.autoApprovalEnabled ?? false);
       setTicketKeyPattern(item.ticketKeyPattern ?? "");
       setTicketApprovalLabel(item.ticketApprovalLabel ?? "");
+      setTicketRequiredStatuses(item.ticketRequiredStatuses ?? "");
+      setTicketAllowSelfReported(item.ticketAllowSelfReported ?? false);
+      setTicketMaxAutoApprovals(item.ticketMaxAutoApprovals ?? "1");
     }
     setVisible(false);
   }
@@ -229,6 +240,9 @@ function Settings(props) {
         autoApprovalEnabled,
         ticketKeyPattern,
         ticketApprovalLabel,
+        ticketRequiredStatuses,
+        ticketAllowSelfReported,
+        ticketMaxAutoApprovals,
       };
       const action = item === null ? createSetting : updateSetting;
       action(data).then(() => {
@@ -266,6 +280,9 @@ function Settings(props) {
       setAutoApprovalEnabled(data?.autoApprovalEnabled ?? false);
       setTicketKeyPattern(data?.ticketKeyPattern ?? "");
       setTicketApprovalLabel(data?.ticketApprovalLabel ?? "");
+      setTicketRequiredStatuses(data?.ticketRequiredStatuses ?? "");
+      setTicketAllowSelfReported(data?.ticketAllowSelfReported ?? false);
+      setTicketMaxAutoApprovals(data?.ticketMaxAutoApprovals ?? "1");
     });
   }
 
@@ -547,6 +564,18 @@ function Settings(props) {
               {autoApprovalEnabled === true && <div>
                 <Box variant="awsui-key-label">Label on auto-approved tickets</Box>
                 <div>{ticketApprovalLabel || "<not set>"}</div>
+              </div>}
+              {autoApprovalEnabled === true && <div>
+                <Box variant="awsui-key-label">Ticket statuses that allow auto-approval</Box>
+                <div>{ticketRequiredStatuses || "<any status that is not done>"}</div>
+              </div>}
+              {autoApprovalEnabled === true && <div>
+                <Box variant="awsui-key-label">Tickets raised by the requester</Box>
+                <div>{ticketAllowSelfReported ? "Allowed" : "Not allowed"}</div>
+              </div>}
+              {autoApprovalEnabled === true && <div>
+                <Box variant="awsui-key-label">Auto-approved requests per ticket</Box>
+                <div>{ticketMaxAutoApprovals}</div>
               </div>}
             </SpaceBetween>
           </ColumnLayout>
@@ -897,6 +926,42 @@ function Settings(props) {
                       onChange={(event) => {
                         setTicketApprovalLabelError();
                         setTicketApprovalLabel(event.detail.value);
+                      }}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Ticket statuses that allow auto-approval"
+                    stretch
+                    description="(Recommended) Comma-separated Jira status names, for example a status only an approver can move a ticket into. Leave empty to accept any status that is not done."
+                  >
+                    <Input
+                      value={ticketRequiredStatuses}
+                      onChange={(event) => setTicketRequiredStatuses(event.detail.value)}
+                    />
+                  </FormField>
+                  <FormField
+                    label="Tickets raised by the requester"
+                    stretch
+                    description="When off, a ticket only auto-approves access if someone other than the requester reported it."
+                  >
+                    <Toggle
+                      checked={ticketAllowSelfReported}
+                      onChange={({ detail }) => setTicketAllowSelfReported(detail.checked)}
+                    >
+                      Allow tickets the requester raised themselves
+                    </Toggle>
+                  </FormField>
+                  <FormField
+                    label="Auto-approved requests per ticket"
+                    stretch
+                    description="How many requests one ticket can auto-approve. Further requests on the same ticket go to the approvers."
+                    errorText={ticketMaxAutoApprovalsError}
+                  >
+                    <Input
+                      value={ticketMaxAutoApprovals}
+                      onChange={(event) => {
+                        setTicketMaxAutoApprovalsError();
+                        setTicketMaxAutoApprovals(event.detail.value);
                       }}
                     />
                   </FormField>
