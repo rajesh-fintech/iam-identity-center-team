@@ -437,6 +437,13 @@
       "dependsOn": [
         {
           "attributes": [
+            "GraphQLAPIIdOutput"
+          ],
+          "category": "api",
+          "resourceName": "team"
+        },
+        {
+          "attributes": [
             "EventDataStoreOutput"
           ],
           "category": "custom",

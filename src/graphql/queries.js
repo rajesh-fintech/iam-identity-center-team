@@ -232,6 +232,8 @@ export const getSessions = /* GraphQL */ `
       role
       approver_ids
       queryId
+      queryStatus
+      complete
       expireAt
       createdAt
       updatedAt
@@ -256,6 +258,8 @@ export const listSessions = /* GraphQL */ `
         role
         approver_ids
         queryId
+        queryStatus
+        complete
         expireAt
         createdAt
         updatedAt
@@ -511,12 +515,26 @@ export const getUsers = /* GraphQL */ `
   }
 `;
 export const getLogs = /* GraphQL */ `
-  query GetLogs($queryId: String) {
-    getLogs(queryId: $queryId) {
-      eventName
-      eventSource
-      eventID
-      eventTime
+  query GetLogs($id: String!, $nextToken: String) {
+    getLogs(id: $id, nextToken: $nextToken) {
+      items {
+        eventName
+        eventSource
+        eventID
+        eventTime
+        awsRegion
+        sourceIPAddress
+        userAgent
+        readOnly
+        errorCode
+        errorMessage
+        eventType
+        requestID
+        requestParameters
+        resources
+        __typename
+      }
+      nextToken
       __typename
     }
   }

@@ -125,6 +125,11 @@ type sessions
   role: String
   approver_ids: [String]
   queryId: String
+  # Written by teamgetLogs: the CloudTrail Lake query status, and whether the
+  # session can still gain events (credentials not yet expired or events still
+  # being delivered).
+  queryStatus: String
+  complete: Boolean
   # Set by the createSessions resolver from the caller's token, never by the client.
   auditor: Boolean
   expireAt: AWSTimestamp @ttl
@@ -303,6 +308,20 @@ type Logs {
   eventSource: String
   eventID: String
   eventTime: String
+  awsRegion: String
+  sourceIPAddress: String
+  userAgent: String
+  readOnly: Boolean
+  errorCode: String
+  errorMessage: String
+  eventType: String
+  requestID: String
+  requestParameters: String
+  resources: String
+}
+type LogsPage {
+  items: [Logs]
+  nextToken: String
 }
 type OU {
   Id: String!
@@ -382,9 +401,6 @@ type Subscription {
   onCreateRequests: requests
     @aws_subscribe(mutations: ["createRequests"])
     @auth(rules: [{ allow: private }])
-  onUpdateSessions(id: String): sessions
-    @aws_subscribe(mutations: ["updateSessions"])
-    @auth(rules: [{ allow: private }])
   onPublishPolicy: Policy
     @aws_subscribe(mutations: ["publishPolicy"])
     @auth(rules: [{ allow: private }])
@@ -418,8 +434,9 @@ type Query {
     @function(name: "teamgetUsers-${env}")
     @auth(rules: [{ allow: private }])
   getLogs(
-    queryId: String
-  ): [Logs]
+    id: String!
+    nextToken: String
+  ): LogsPage
     @function(name: "teamqueryLogs-${env}")
     @auth(rules: [{ allow: private }])
   getUserPolicy(

@@ -20,7 +20,7 @@ import {
   StartQueryCommand,
   DescribeQueryCommand,
 } from "@aws-sdk/client-cloudtrail"
-import { sessionCaller, isAuthorized, buildStatement } from "./session.js";
+import { sessionCaller, isAuthorized, buildStatement, queryWindow } from "./session.js";
 
 const { Sha256 } = crypto;
 const REGION = process.env.REGION;
@@ -35,23 +35,20 @@ const GRAPHQL_ENDPOINT = process.env.API_TEAM_GRAPHQLAPIENDPOINTOUTPUT;
 
 const client = new CloudTrailClient({ region: REGION });
 
-const query = /* GraphQL */ `
-  mutation UpdateSessions(
-    $input: UpdateSessionsInput!
-    $condition: ModelSessionsConditionInput
-  ) {
-    updateSessions(input: $input, condition: $condition) {
+const updateSessionMutation = /* GraphQL */ `
+  mutation UpdateSessions($input: UpdateSessionsInput!) {
+    updateSessions(input: $input) {
       id
-      startTime
-      endTime
-      username
-      accountId
-      role
-      approver_ids
       queryId
-      createdAt
-      updatedAt
-      owner
+      queryStatus
+    }
+  }
+`;
+
+const deleteSessionMutation = /* GraphQL */ `
+  mutation DeleteSessions($input: DeleteSessionsInput!) {
+    deleteSessions(input: $input) {
+      id
     }
   }
 `;
@@ -61,10 +58,12 @@ const getRequestQuery = /* GraphQL */ `
     getRequests(id: $id) {
       id
       username
+      email
       accountId
       role
       startTime
       endTime
+      session_duration
       approver_ids
     }
   }
@@ -100,12 +99,6 @@ const callAppSync = async (document, variables) => {
   return body.data;
 };
 
-const updateItem = async (id, queryId) => {
-  const data = await callAppSync(query, { input: { id, queryId } });
-  console.log(data);
-  return { statusCode: 200, body: JSON.stringify({ data }) };
-};
-
 const get_query_status = async (queryId) => {
   const command = new DescribeQueryCommand({ EventDataStore: EventDataStore, QueryId: queryId });
   const response = await client.send(command);
@@ -114,40 +107,64 @@ const get_query_status = async (queryId) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const processSession = async (image, deadline) => {
-  const id = image.id?.S;
-  if (!id) return;
-  const { getRequests: request } = await callAppSync(getRequestQuery, { id });
-  if (!request) {
-    console.log("No request for session", id, "- ignoring");
-    return;
-  }
-  if (!isAuthorized(image, request)) {
-    console.log("Caller", sessionCaller(image), "may not read logs for request", id, "- ignoring");
-    return;
-  }
-  const started = await client.send(
-    new StartQueryCommand({ QueryStatement: buildStatement(EventDataStore, request) })
-  );
+// The row is rewritten from the stored request, so who may read it (username,
+// approver_ids) and what it describes never depend on what the browser sent.
+const recordResult = (request, window, result) =>
+  callAppSync(updateSessionMutation, {
+    input: {
+      id: request.id,
+      username: request.username,
+      approver_ids: request.approver_ids,
+      accountId: request.accountId,
+      role: request.role,
+      startTime: window.start.toISOString(),
+      endTime: window.end.toISOString(),
+      complete: window.complete,
+      ...result,
+    },
+  });
+
+const runQuery = async (statement, deadline) => {
+  const started = await client.send(new StartQueryCommand({ QueryStatement: statement }));
   const queryId = started.QueryId;
   for (;;) {
     const status = await get_query_status(queryId);
-    if (status === "FINISHED") {
-      console.log("query Finished - queryId:", queryId);
-      return updateItem(id, queryId);
-    }
+    if (status === "FINISHED") return { queryId, queryStatus: status };
     if (["FAILED", "CANCELLED", "TIMED_OUT"].includes(status)) {
       console.log("query", queryId, "ended with status", status);
-      return;
+      return { queryStatus: status };
     }
     if (Date.now() + 2000 > deadline) {
       // Stop before the function times out, which would replay the whole batch
       // and start every query again.
-      console.log("query", queryId, "still running - giving up on session", id);
-      return;
+      console.log("query", queryId, "still running - giving up");
+      return { queryStatus: "TIMED_OUT" };
     }
     await sleep(1000);
   }
+};
+
+const processSession = async (image, deadline) => {
+  const id = image.id?.S;
+  if (!id) return;
+  const { getRequests: request } = await callAppSync(getRequestQuery, { id });
+  if (!request || !isAuthorized(image, request)) {
+    // Remove the row so it cannot sit on the id and block the people who are
+    // allowed to read this session.
+    console.log("Caller", sessionCaller(image), "may not read activity for request", id, "- removing row");
+    await callAppSync(deleteSessionMutation, { input: { id } });
+    return;
+  }
+  const now = new Date();
+  const window = queryWindow(request, now);
+  let result;
+  try {
+    result = await runQuery(buildStatement(EventDataStore, request, now), deadline);
+  } catch (err) {
+    console.log("Error querying activity for request", id, err);
+    result = { queryStatus: "FAILED" };
+  }
+  await recordResult(request, window, result);
 };
 
 // Longest a single query is waited for.
