@@ -6,6 +6,9 @@ import {
   sessionCaller,
   isAuthorized,
   buildStatement,
+  principals,
+  queryWindow,
+  sessionDurationMs,
 } from "../amplify/backend/function/teamgetLogs/src/session.js";
 
 const REQUEST = {
@@ -15,6 +18,7 @@ const REQUEST = {
   role: "ReadOnly",
   startTime: "2026-01-05T09:00:00.000Z",
   endTime: "2026-01-05T11:00:00.000Z",
+  session_duration: "PT1H",
   approver_ids: ["idc_lead@example.com"],
 };
 
@@ -64,12 +68,60 @@ test("statement is built from the stored request", () => {
   const sql = buildStatement("eds-1", REQUEST);
   assert.equal(
     sql,
-    "SELECT eventID, eventName, eventSource, eventTime FROM eds-1 " +
+    "SELECT eventID, eventTime, eventName, eventSource, awsRegion, sourceIPAddress, userAgent, readOnly, " +
+      "errorCode, errorMessage, eventType, requestID, requestParameters, resources FROM eds-1 " +
       "WHERE eventTime > '2026-01-05T09:00:00.000Z' AND eventTime < '2026-01-05T12:00:00.000Z' " +
-      "AND lower(useridentity.principalId) LIKE '%:dev@example.com%' " +
-      "AND useridentity.sessionContext.sessionIssuer.arn LIKE '%ReadOnly%' " +
-      "AND recipientAccountId='111111111111'"
+      "AND recipientAccountId = '111111111111' " +
+      "AND useridentity.sessionContext.sessionIssuer.userName LIKE 'AWSReservedSSO\\_ReadOnly\\_________________' ESCAPE '\\' " +
+      "AND (lower(useridentity.principalId) LIKE '%:dev@example.com' ESCAPE '\\') " +
+      "ORDER BY eventTime DESC"
   );
+});
+
+// What LIKE does with the pattern the statement carries, so the tests below
+// check the query's behaviour rather than its text.
+const likeToRegExp = (pattern) => {
+  let out = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === "\\") out += pattern[(i += 1)].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    else if (c === "%") out += ".*";
+    else if (c === "_") out += ".";
+    else out += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+};
+const patterns = (sql) => [...sql.matchAll(/LIKE '([^']*)' ESCAPE/g)].map((m) => likeToRegExp(m[1]));
+
+test("only the permission set's own reserved role matches", () => {
+  const [role] = patterns(buildStatement("eds-1", { ...REQUEST, role: "Admin" }));
+  assert.equal(role.test("AWSReservedSSO_Admin_0123456789abcdef"), true);
+  assert.equal(role.test("AWSReservedSSO_AdminReadOnly_0123456789abcdef"), false);
+  assert.equal(role.test("AWSReservedSSO_Admin_Extra_0123456789abcdef"), false);
+  assert.equal(role.test("AWSReservedSSO_BillingAdmin_0123456789abcdef"), false);
+  assert.equal(role.test("MyAdminRole"), false);
+});
+
+test("an underscore in a permission set name is not a wildcard", () => {
+  const [role] = patterns(buildStatement("eds-1", { ...REQUEST, role: "Ops_Admin" }));
+  assert.equal(role.test("AWSReservedSSO_Ops_Admin_0123456789abcdef"), true);
+  assert.equal(role.test("AWSReservedSSO_OpsXAdmin_0123456789abcdef"), false);
+});
+
+test("only the requester's own role session matches", () => {
+  const [, who] = patterns(buildStatement("eds-1", { ...REQUEST, username: "idc_ann_lee@example.com" }));
+  assert.equal(who.test("aroaexample:ann_lee@example.com"), true);
+  assert.equal(who.test("aroaexample:annxlee@example.com"), false);
+  assert.equal(who.test("aroaexample:ann_lee@example.com.au"), false);
+  assert.equal(who.test("aroaexample:joann_lee@example.com"), false);
+});
+
+test("the primary email is matched too when it differs from the username", () => {
+  assert.deepEqual(principals({ username: "idc_dev", email: "Dev@Example.com" }), ["dev", "dev@example.com"]);
+  assert.deepEqual(principals(REQUEST), ["dev@example.com"]);
+  assert.deepEqual(principals({ username: "idc_dev", email: "x' OR '1'='1" }), ["dev"]);
+  const sql = buildStatement("eds-1", { ...REQUEST, username: "idc_dev", email: "dev@example.com" });
+  assert.equal(patterns(sql).length, 3);
 });
 
 test("a session still in progress is queried up to now", () => {
@@ -78,13 +130,37 @@ test("a session still in progress is queried up to now", () => {
   assert.match(sql, /eventTime < '2026-01-05T10:30:00\.000Z'/);
 });
 
+test("the window runs past the end by the permission set session duration", () => {
+  assert.equal(sessionDurationMs("PT12H"), 12 * 3600 * 1000);
+  assert.equal(sessionDurationMs("PT1H30M"), 5400 * 1000);
+  assert.equal(sessionDurationMs("PT15M"), 3600 * 1000);
+  assert.equal(sessionDurationMs("PT99H"), 12 * 3600 * 1000);
+  // Unknown: assume the longest session rather than miss activity.
+  for (const missing of [undefined, null, "", "PT", "12h", "P1D"]) {
+    assert.equal(sessionDurationMs(missing), 12 * 3600 * 1000);
+  }
+  const sql = buildStatement("eds-1", { ...REQUEST, session_duration: "PT8H" });
+  assert.match(sql, /eventTime < '2026-01-05T19:00:00\.000Z'/);
+});
+
+test("a session is complete only after credentials expire and events are delivered", () => {
+  const request = { ...REQUEST, session_duration: "PT2H" };
+  const at = (iso) => queryWindow(request, new Date(iso)).complete;
+  assert.equal(at("2026-01-05T11:30:00.000Z"), false);
+  assert.equal(at("2026-01-05T13:10:00.000Z"), false);
+  assert.equal(at("2026-01-05T13:15:00.000Z"), true);
+  assert.equal(queryWindow({ ...request, endTime: null }, new Date("2026-02-01T00:00:00.000Z")).complete, false);
+});
+
 test("values that could change the statement are rejected", () => {
   const bad = [
     { accountId: "111111111111' OR '1'='1" },
     { accountId: "1234" },
     { role: "Admin%' OR recipientAccountId LIKE '%" },
+    { role: "Admin\\" },
     { role: "" },
     { username: "idc_x' OR 'a'='a" },
+    { username: "idc_x%" },
     { username: "" },
     { startTime: "2026-01-05' OR '1'='1" },
     { endTime: "not a date" },
@@ -95,6 +171,6 @@ test("values that could change the statement are rejected", () => {
 });
 
 test("no quote can reach the statement from request data", () => {
-  const sql = buildStatement("eds-1", REQUEST);
-  assert.equal((sql.match(/'/g) || []).length, 10);
+  const sql = buildStatement("eds-1", { ...REQUEST, username: "idc_dev", email: "dev@example.com" });
+  assert.equal((sql.match(/'/g) || []).length, 18);
 });

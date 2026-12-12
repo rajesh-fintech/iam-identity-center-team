@@ -266,14 +266,11 @@ export async function getPendingRequests(userEmail) {
   });
 }
 
+// Session activity. Unlike the other helpers these throw, so the activity view
+// can tell "nothing recorded" from "could not be loaded".
 export async function fetchLogs(args) {
-  try {
-    const logs = await API.graphql(graphqlOperation(getLogs, args));
-    const data = await logs.data.getLogs;
-    return data;
-  } catch (err) {
-    console.log("error fetching logs");
-  }
+  const logs = await API.graphql(graphqlOperation(getLogs, args));
+  return logs.data.getLogs;
 }
 
 export async function fetchPolicy(args) {
@@ -309,40 +306,23 @@ export async function requestTeam(data) {
     console.log("error creating request");
   }
 }
-export async function getSessionLogs(data) {
-  try {
-    const req = await API.graphql(
-      graphqlOperation(createSessions, { input: data })
-    );
-    return req.data.createSessions.id;
-  } catch (err) {
-    console.log("error creating session Logs");
-  }
+export async function getSessionLogs(id) {
+  const req = await API.graphql(
+    graphqlOperation(createSessions, { input: { id } })
+  );
+  return req.data.createSessions.id;
 }
 
-export async function deleteSessionLogs(data) {
-  try {
-    const req = await API.graphql(
-      graphqlOperation(deleteSessions, { input: data })
-    );
-    return req.data.deleteSessions;
-  } catch (err) {
-    console.log("error deleting session log");
-  }
+export async function deleteSessionLogs(id) {
+  const req = await API.graphql(
+    graphqlOperation(deleteSessions, { input: { id } })
+  );
+  return req.data.deleteSessions;
 }
 
 export async function getSession(id) {
-  try {
-    const request = await API.graphql(
-      graphqlOperation(getSessions, {
-        id: id,
-      })
-    );
-    const data = await request.data.getSessions;
-    return data;
-  } catch (err) {
-    console.log("error fetching session log");
-  }
+  const request = await API.graphql(graphqlOperation(getSessions, { id }));
+  return request.data.getSessions;
 }
 
 export async function addApprovers(data) {

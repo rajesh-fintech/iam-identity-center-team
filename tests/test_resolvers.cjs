@@ -131,20 +131,28 @@ test("create: a user cannot choose the status or any backend-owned field", () =>
   }
 });
 
-const NEW_SESSION = { id: "r1", startTime: "2026-01-05T09:00:00.000Z", endTime: "2026-01-05T11:00:00.000Z", username: "idc_dev@example.com", accountId: "111111111111", role: "ReadOnly", approver_ids: [], expireAt: 1767600000 };
+const UPDATE_SESSION = "Mutation.updateSessions.init.1.req.vtl";
 
-test("session: auditor flag comes from the token, not the client", () => {
-  const user = render(SESSION, { ...NEW_SESSION });
+test("session: auditor flag and expiry come from the server, not the client", () => {
+  const user = render(SESSION, { id: "r1" });
   ok(user);
   assert.equal(user.input.auditor, false);
-  const auditor = render(SESSION, { ...NEW_SESSION }, AUDITOR);
+  const fourDays = Math.floor(Date.now() / 1000) + 345600;
+  assert.equal(Math.abs(user.input.expireAt - fourDays) < 60, true);
+  const auditor = render(SESSION, { id: "r1" }, AUDITOR);
   ok(auditor);
   assert.equal(auditor.input.auditor, true);
-  refused(render(SESSION, { ...NEW_SESSION, auditor: true }));
 });
 
-test("session: must name a request id and cannot preset a query id", () => {
-  const { id, ...withoutId } = NEW_SESSION;
-  refused(render(SESSION, withoutId));
-  refused(render(SESSION, { ...NEW_SESSION, queryId: "11111111-2222-3333-4444-555555555555" }));
+test("session: the browser supplies the request id and nothing else", () => {
+  refused(render(SESSION, {}));
+  for (const [field, value] of [["auditor", true], ["queryId", "q-1"], ["queryStatus", "FINISHED"], ["complete", true], ["username", "idc_lead@example.com"], ["approver_ids", ["idc_dev@example.com"]], ["accountId", "111111111111"], ["role", "Admin"], ["startTime", "2026-01-05T09:00:00.000Z"], ["endTime", "2026-01-05T11:00:00.000Z"], ["expireAt", 4102444800], ["owner", "idc_lead@example.com"]]) {
+    refused(render(SESSION, { id: "r1", [field]: value }));
+  }
+});
+
+test("session: only the backend can change a row", () => {
+  refused(render(UPDATE_SESSION, { id: "r1", queryId: "q-other" }));
+  refused(render(UPDATE_SESSION, { id: "r1", queryId: "q-other" }, AUDITOR));
+  ok(render(UPDATE_SESSION, { id: "r1", queryId: "q-1", queryStatus: "FINISHED", username: "idc_dev@example.com" }, LAMBDA));
 });

@@ -5,14 +5,16 @@ $util.qr($ctx.stash.defaultValues.put("id", $util.autoId()))
 $util.qr($ctx.stash.defaultValues.put("createdAt", $createdAt))
 $util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
 
-## A session row starts a CloudTrail Lake query (teamgetLogs). The row is created
-## by the browser, so nothing in it is trusted: teamgetLogs loads the request with
-## the same id and checks that the caller is its requester, one of its approvers,
-## or an auditor. "auditor" is stamped here from the caller's token and cannot be
-## supplied by the client.
+## A session row asks teamgetLogs to run a CloudTrail Lake query for the request
+## with the same id. The browser supplies the id and nothing else: teamgetLogs
+## checks that the caller is the request's requester, one of its approvers, or
+## an auditor, then fills the row in from the stored request. "auditor" is
+## stamped here from the caller's token. The row is a cache of one query and
+## expires after four days: CloudTrail keeps query results for seven, and
+## DynamoDB can take up to two days to remove an expired row.
 #if( $util.authType() != "IAM Authorization" )
 	#foreach($argName in $ctx.args.input.keySet())
-		#if(!$util.matches("^(id|startTime|endTime|username|accountId|role|approver_ids|expireAt)$", $argName))
+		#if( $argName != "id" )
 			$util.error('Invalid input')
 		#end
 	#end
@@ -21,6 +23,8 @@ $util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
 	#end
 	#set( $callerGroups = $util.defaultIfNull($ctx.identity.claims.get("cognito:groups"), []) )
 	$util.qr($ctx.args.input.put("auditor", $callerGroups.contains("Auditors")))
+	#set( $expireAt = $util.time.nowEpochSeconds() + 345600 )
+	$util.qr($ctx.args.input.put("expireAt", $expireAt))
 #end
 
 $util.toJson({
