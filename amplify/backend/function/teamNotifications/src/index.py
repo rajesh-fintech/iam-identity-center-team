@@ -4,6 +4,7 @@
 # Amazon Web Services, Inc. or Amazon Web Services EMEA SARL or both.
 from slack_sdk import WebClient
 import os
+import html
 import json
 import boto3
 from datetime import datetime, timezone
@@ -76,6 +77,11 @@ def send_sns_notification(notification_topic_arn, message, subject):
         print(f"Error publishing message to SNS: {e}")
 
 
+def slack_escape(value):
+    """Escape the three characters Slack treats as control characters in mrkdwn."""
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def send_slack_notifications(
     recipients,
     message,
@@ -88,6 +94,11 @@ def send_slack_notifications(
     justification,
     ticket,
 ):
+    # Requester-typed text must not be able to add links or mentions.
+    role = slack_escape(role)
+    account = slack_escape(account)
+    justification = slack_escape(justification)
+    ticket = slack_escape(ticket)
     try:
         dynamodb = session.resource("dynamodb")
         settings_table_name = os.getenv("SETTINGS_TABLE_NAME")
@@ -292,6 +303,15 @@ def lambda_handler(event: dict, context):
     ticket = event.get("ticketNo", "No ticket provided")
     login_url = event["sso_login_url"]
     sns_message = json.dumps(event)
+    # Justification and ticket are free text typed by the requester, and the
+    # other values pass through the request row. Escape them for the HTML email
+    # so they cannot inject markup or links into a message sent to approvers.
+    h_requester = html.escape(str(requester))
+    h_account = html.escape(str(account))
+    h_role = html.escape(str(role))
+    h_justification = html.escape(str(justification))
+    h_ticket = html.escape(str(ticket))
+    h_approver = html.escape(str(event.get("approver", "")))
     slack_audit_message = ""
 
     match request_status:
@@ -306,7 +326,7 @@ def lambda_handler(event: dict, context):
                 email_to_addresses = approvers
                 email_cc_addresses = [requester]
                 subject = f"Access request to AWS account - {account}"
-                email_message_html = f'<html><body><p><b>{requester}</b> requests access to AWS, please <b>approve or reject this request</b> in <a href="{login_url}">TEAM</a>.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+                email_message_html = f'<html><body><p><b>{h_requester}</b> requests access to AWS, please <b>approve or reject this request</b> in <a href="{login_url}">TEAM</a>.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "scheduled":
             # Don't need to send a notification if the request start time has already passed
             if datetime.now(timezone.utc) > parser.parse(request_start_time).astimezone(
@@ -319,7 +339,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [requester]
             email_cc_addresses = []
             subject = f"Scheduled access session for {account}"
-            email_message_html = f'<html><body><p>Your AWS access session is scheduled, please open <a href="{login_url}">TEAM</a> to manage requests.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access session is scheduled, please open <a href="{login_url}">TEAM</a> to manage requests.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "expired":
             # Notify requester request expired
             slack_recipients = [requester]
@@ -327,7 +347,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [requester]
             email_cc_addresses = approvers if approval_required else []
             subject = f"Expired access request for {account}"
-            email_message_html = f'<html><body><p>Your AWS access request has expired, please open <a href="{login_url}">TEAM</a> to submit a new request.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access request has expired, please open <a href="{login_url}">TEAM</a> to submit a new request.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "ended":
             # Notify requester ended
             slack_recipients = [requester]
@@ -335,7 +355,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [requester]
             email_cc_addresses = approvers if approval_required else []
             subject = f"AWS access session ended for {account}"
-            email_message_html = f'<html><body><p>Your AWS access session has ended, please open <a href="{login_url}">TEAM</a> to view session activity logs.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access session has ended, please open <a href="{login_url}">TEAM</a> to view session activity logs.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "granted":
             # Notify requester access granted
             slack_recipients = [requester]
@@ -343,7 +363,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [requester]
             email_cc_addresses = approvers if approval_required else []
             subject = f"AWS access session started for {account}"
-            email_message_html = f'<html><body><p>Your AWS access session has started. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access session has started. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "approved":
             # Notify requester request approved
             slack_recipients = approvers + [requester]
@@ -352,7 +372,7 @@ def lambda_handler(event: dict, context):
             email_cc_addresses = approvers
             subject = f"AWS access request approved for {account}"
             slack_audit_message = f"AWS access request by <mailto:{requester}|{requester}> was approved by {event['approver']}"
-            email_message_html = f'<html><body><p>Your AWS access request has been approved by {event["approver"]}. You will receive a notification when the session has started. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access request has been approved by {h_approver}. You will receive a notification when the session has started. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "rejected":
             # Notify requester request rejected
             slack_recipients = approvers + [requester]
@@ -361,7 +381,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [requester]
             email_cc_addresses = approvers
             subject = f"AWS access request rejected for {account}"
-            email_message_html = f'<html><body><p>Your AWS access request has been rejected. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>Your AWS access request has been rejected. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "cancelled":
             # Notify approvers request cancelled
             slack_recipients = approvers
@@ -372,7 +392,7 @@ def lambda_handler(event: dict, context):
             slack_audit_message = (
                 f"AWS access request by <mailto:{requester}|{requester}> was cancelled"
             )
-            email_message_html = f'<html><body><p>{requester} cancelled an AWS access request. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>{h_requester} cancelled an AWS access request. Open <a href="{login_url}">TEAM</a> to manage AWS access requests.</p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case "error":
             # Notify approvers and requester error
             slack_recipients = approvers + [requester]
@@ -380,7 +400,7 @@ def lambda_handler(event: dict, context):
             email_to_addresses = [ses_source_email]
             email_cc_addresses = approvers + [requester]
             subject = f"Error handling AWS access for {account}"
-            email_message_html = f'<html><body><p>TEAM encountered an error handling AWS access for {requester}. Please review the Step Function logs to troubleshoot the error and ensure access is properly granted or revoked. Open <a href="{login_url}">TEAM</a> to view additional details.</p><p><b>Error Details:</b> {event.get("statusError")}<br /></p><p><b>Account:</b> {account}<br /><b>Role:</b> {role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {justification}<br /><b>Ticket Number:</b> {ticket}<br /></p></body></html>'
+            email_message_html = f'<html><body><p>TEAM encountered an error handling AWS access for {h_requester}. Please review the Step Function logs to troubleshoot the error and ensure access is properly granted or revoked. Open <a href="{login_url}">TEAM</a> to view additional details.</p><p><b>Error Details:</b> {html.escape(str(event.get("statusError")))}<br /></p><p><b>Account:</b> {h_account}<br /><b>Role:</b> {h_role}<br /><b>Start Time:</b> {request_start_time}<br /><b>Duration:</b> {duration_hours} hours<br /><b>Justification:</b> {h_justification}<br /><b>Ticket Number:</b> {h_ticket}<br /></p></body></html>'
         case _:
             print(f"Request status unexpected, exiting: {request_status}")
             return

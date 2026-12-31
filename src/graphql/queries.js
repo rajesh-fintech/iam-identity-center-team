@@ -329,6 +329,9 @@ export const getSettings = /* GraphQL */ `
       autoApprovalEnabled
       ticketKeyPattern
       ticketApprovalLabel
+      ticketRequiredStatuses
+      ticketAllowSelfReported
+      ticketMaxAutoApprovals
       useOUCache
       createdAt
       updatedAt
@@ -363,6 +366,9 @@ export const listSettings = /* GraphQL */ `
         autoApprovalEnabled
         ticketKeyPattern
         ticketApprovalLabel
+        ticketRequiredStatuses
+        ticketAllowSelfReported
+        ticketMaxAutoApprovals
         createdAt
         updatedAt
         __typename

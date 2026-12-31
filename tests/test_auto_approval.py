@@ -52,8 +52,9 @@ def ticket_ok(key, email):
     return True, f"{key} is In Progress and assigned to the requester"
 
 
-def decide(req=None, settings=SETTINGS, policies=(POLICY,), check=ticket_ok):
-    return aa.evaluate(req or request(), settings, list(policies), ou_accounts, check, now=NOW)
+def decide(req=None, settings=SETTINGS, policies=(POLICY,), check=ticket_ok, prior=None):
+    return aa.evaluate(req or request(), settings, list(policies), ou_accounts, check, now=NOW,
+                       prior_approvals=prior)
 
 
 class EvaluateTests(unittest.TestCase):
@@ -125,6 +126,46 @@ class EvaluateTests(unittest.TestCase):
             raise aa.TicketError("timeout")
         self.assertFalse(decide(check=boom).auto)
 
+    def test_pattern_with_its_own_group(self):
+        settings = {**SETTINGS, "ticketKeyPattern": "(OPS|SEC)-[0-9]+"}
+        seen = []
+        d = decide(request(ticketNo="see SEC-7"), settings=settings,
+                   check=lambda key, email: (seen.append(key) or True, "ok"))
+        self.assertTrue(d.auto)
+        self.assertEqual(seen, ["SEC-7"])
+
+    def test_ticket_already_used(self):
+        d = decide(prior=lambda key: 1)
+        self.assertFalse(d.auto)
+        self.assertIn("already been used", d.reason)
+
+    def test_ticket_reuse_limit_from_settings(self):
+        settings = {**SETTINGS, "ticketMaxAutoApprovals": "3"}
+        self.assertTrue(decide(settings=settings, prior=lambda key: 2).auto)
+        self.assertFalse(decide(settings=settings, prior=lambda key: 3).auto)
+
+    def test_bad_reuse_limit_means_one(self):
+        for bad in ("0", "-4", "many", None):
+            settings = {**SETTINGS, "ticketMaxAutoApprovals": bad}
+            self.assertFalse(decide(settings=settings, prior=lambda key: 1).auto, bad)
+
+    def test_history_error_fails_closed(self):
+        def boom(key):
+            raise RuntimeError("AppSync down")
+        d = decide(prior=boom)
+        self.assertFalse(d.auto)
+        self.assertIn("ticket history check failed", d.reason)
+
+    def test_used_ticket_is_not_looked_up_in_jira(self):
+        calls = []
+        decide(check=lambda key, email: (calls.append(key) or True, "ok"), prior=lambda key: 1)
+        self.assertEqual(calls, [])
+
+    def test_required_statuses_setting(self):
+        self.assertEqual(aa.required_statuses({"ticketRequiredStatuses": " Approved , In Progress,"}),
+                         {"approved", "in progress"})
+        self.assertEqual(aa.required_statuses({}), set())
+
     def test_missing_email(self):
         self.assertFalse(decide(request(email=None)).auto)
 
@@ -152,10 +193,11 @@ class FakeSession:
         return FakeResponse(204)
 
 
-def issue(key="PROJ-42", category="indeterminate", assignee="acc-1"):
+def issue(key="PROJ-42", category="indeterminate", assignee="acc-1", reporter="acc-7", status="In Progress"):
     return {"key": key, "fields": {
-        "status": {"name": "In Progress", "statusCategory": {"key": category}},
+        "status": {"name": status, "statusCategory": {"key": category}},
         "assignee": {"accountId": assignee} if assignee else None,
+        "reporter": {"accountId": reporter} if reporter else None,
     }}
 
 
@@ -191,6 +233,34 @@ class JiraTests(unittest.TestCase):
     def test_assigned_to_someone_else(self):
         ok, _ = jira(FakeSession(issue(assignee="acc-9"), USERS)).check("PROJ-42", "dev@example.com")
         self.assertFalse(ok)
+
+    def test_raised_by_requester_is_rejected(self):
+        ok, reason = jira(FakeSession(issue(reporter="acc-1"), USERS)).check("PROJ-42", "dev@example.com")
+        self.assertFalse(ok)
+        self.assertIn("raised by the requester", reason)
+
+    def test_no_reporter_is_rejected(self):
+        ok, _ = jira(FakeSession(issue(reporter=None), USERS)).check("PROJ-42", "dev@example.com")
+        self.assertFalse(ok)
+
+    def test_raised_by_requester_allowed_by_setting(self):
+        ok, _ = jira(FakeSession(issue(reporter="acc-1"), USERS)).check(
+            "PROJ-42", "dev@example.com", allow_self_reported=True)
+        self.assertTrue(ok)
+
+    def test_required_status(self):
+        client = jira(FakeSession(issue(status="In Progress"), USERS))
+        ok, reason = client.check("PROJ-42", "dev@example.com", required_statuses={"approved"})
+        self.assertFalse(ok)
+        self.assertIn("not a status that allows auto-approval", reason)
+        ok, _ = jira(FakeSession(issue(status="Approved"), USERS)).check(
+            "PROJ-42", "dev@example.com", required_statuses={"approved"})
+        self.assertTrue(ok)
+
+    def test_reporter_is_requested_from_jira(self):
+        s = FakeSession(issue(), USERS)
+        jira(s).check("PROJ-42", "dev@example.com")
+        self.assertEqual(s.calls[0][2]["params"], {"fields": "status,assignee,reporter"})
 
     def test_hidden_email_means_no_match(self):
         ok, _ = jira(FakeSession(issue(), [{"accountId": "acc-1"}])).check("PROJ-42", "dev@example.com")
@@ -241,6 +311,7 @@ class TryAutoApproveTests(unittest.TestCase):
             mock.patch.object(router, "get_auto_approval_policies", return_value=[POLICY]),
             mock.patch.object(router, "list_account_for_ou", side_effect=ou_accounts),
             mock.patch.object(router, "ticket_client", return_value=self.client),
+            mock.patch.object(router, "count_auto_approvals", return_value=0),
             mock.patch.object(aa, "datetime", wraps=datetime, **{"now.return_value": NOW}),
         ]
         for p in patches:
@@ -278,6 +349,28 @@ class TryAutoApproveTests(unittest.TestCase):
         done, _ = self.run_it(update_result={"data": {}})
         self.assertTrue(done)
 
+    def test_ticket_rules_from_settings_reach_jira(self):
+        settings = {**SETTINGS, "ticketRequiredStatuses": "Approved", "ticketAllowSelfReported": True}
+        self.run_it(settings=settings, update_result={"data": {}})
+        self.client.check.assert_called_once_with(
+            "PROJ-42", "dev@example.com", required_statuses={"approved"}, allow_self_reported=True)
+
+    def test_self_reported_tickets_refused_by_default(self):
+        self.run_it(update_result={"data": {}})
+        self.assertFalse(self.client.check.call_args.kwargs["allow_self_reported"])
+
+    def test_used_ticket_goes_to_humans(self):
+        router.count_auto_approvals.return_value = 1
+        done, update = self.run_it()
+        self.assertFalse(done)
+        update.assert_not_called()
+
+    def test_history_failure_goes_to_humans(self):
+        router.count_auto_approvals.side_effect = RuntimeError("AppSync returned errors")
+        done, update = self.run_it()
+        self.assertFalse(done)
+        update.assert_not_called()
+
     def test_off_does_nothing(self):
         done, update = self.run_it(settings={"autoApprovalEnabled": False})
         self.assertFalse(done)
@@ -288,6 +381,27 @@ class TryAutoApproveTests(unittest.TestCase):
         done, update = self.run_it()
         self.assertFalse(done)
         update.assert_not_called()
+
+
+class CountAutoApprovalsTests(unittest.TestCase):
+    def test_counts_exact_key_on_other_requests_across_pages(self):
+        pages = [
+            {"requestByApproverAndStatus": {"items": [
+                {"id": "req-1", "ticketNo": "PROJ-42"},          # the request being decided
+                {"id": "req-2", "ticketNo": "see PROJ-42"},      # counts
+                {"id": "req-3", "ticketNo": "PROJ-421"},         # longer key, not this ticket
+            ], "nextToken": "t1"}},
+            {"requestByApproverAndStatus": {"items": [
+                {"id": "req-4", "ticketNo": "https://jira/browse/PROJ-42"},  # counts
+                {"id": "req-5", "ticketNo": None},
+            ], "nextToken": None}},
+        ]
+        with mock.patch.object(router, "query_appsync", side_effect=pages) as query:
+            self.assertEqual(router.count_auto_approvals("PROJ-42", "PROJ-[1-9][0-9]*", "req-1"), 2)
+        first = query.call_args_list[0].args[1]
+        self.assertEqual(first["approverId"], aa.APPROVER_ID)
+        self.assertEqual(first["filter"], {"ticketNo": {"contains": "PROJ-42"}})
+        self.assertEqual(query.call_args_list[1].args[1]["nextToken"], "t1")
 
 
 if __name__ == "__main__":

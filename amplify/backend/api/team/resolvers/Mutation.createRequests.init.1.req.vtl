@@ -6,6 +6,19 @@ $util.qr($ctx.stash.defaultValues.put("createdAt", $createdAt))
 $util.qr($ctx.stash.defaultValues.put("updatedAt", $createdAt))
 $util.qr($ctx.stash.defaultValues.put("status", "pending"))
 
+## Callers that are not signed with IAM (the TEAM Lambda functions) are end users.
+## They may only supply the fields of the request form. Everything else (status,
+## email, approvers, revoker, endTime, ...) is set by the backend. The generated
+## resolver copies the input over the default values, so status is forced here.
+#if( $util.authType() != "IAM Authorization" )
+	#foreach($argName in $ctx.args.input.keySet())
+		#if(!$util.matches("^(accountId|accountName|role|roleId|startTime|duration|justification|ticketNo)$", $argName))
+			$util.error('Invalid input')
+		#end
+	#end
+	$util.qr($ctx.args.input.put("status", "pending"))
+#end
+
 #if (!$util.matches("^\d{12}$", $ctx.args.input.accountId) || 
      !$util.matches("^arn:aws:sso:::permissionSet\/ssoins-[a-zA-Z0-9-.]{16}\/ps-[a-zA-Z0-9-.]{16}$", $ctx.args.input.roleId) ||
      !$util.matches("^[0-9]+", $ctx.args.input.duration) ||

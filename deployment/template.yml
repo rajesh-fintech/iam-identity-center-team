@@ -119,7 +119,8 @@ Resources:
                 - node parameters.js
             build:
               commands:
-                - npm i -S graphql-ttl-transformer
+                - '# Pinned: this runs with the deployment role, so never install a floating version'
+                - npm i -S graphql-ttl-transformer@2.0.1
                 - '# AL2023 preinstalls only python 3.8-3.11 (3.10 global); install the target runtime'
                 - pyenv install -s 3.13
                 - pyenv global 3.13

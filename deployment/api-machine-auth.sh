@@ -44,4 +44,8 @@ aws cognito-idp create-user-pool-client --region $REGION \
 --callback-urls "https://localhost" \
 --allowed-o-auth-flows "client_credentials" \
 --allowed-o-auth-scopes "api/admin" \
---allowed-o-auth-flows-user-pool-client
+--allowed-o-auth-flows-user-pool-client \
+--query 'UserPoolClient.ClientId' --output text
+# Only the client id is printed above. The response also contains the client
+# secret, which grants administrator access to the TEAM API; run
+# get-machine-auth-credentials.sh to store it in AWS Secrets Manager.

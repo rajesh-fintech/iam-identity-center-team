@@ -253,6 +253,7 @@ def get_request_data(data, expire, approval_required):
         "justification": data["justification"]["S"],
         "ticketNo": data.get("ticketNo", {}).get("S"),
         "approver": data.get("approver", {}).get("S"),
+        "approverId": data.get("approverId", {}).get("S"),
         "revoker": data.get("revoker", {}).get("S"),
         "instanceARN": sso_instance['InstanceArn'],
         "approvers": [approver["S"] for approver in data.get("approvers", {}).get("L",[]) if approver["S"] != data.get("email", {}).get("S")],
@@ -326,15 +327,29 @@ def check_settings():
     }
 
         
+def is_self_actioned(request):
+    """True if the request was approved or rejected by its own requester.
+
+    Compared on the Cognito username the API stamps from the caller's token
+    (approverId), and on email as a second check.
+    """
+    approver_id = (request.get("approverId") or "").lower()
+    username = (request.get("username") or "").lower()
+    if not approver_id or approver_id == username:
+        return True
+    return (request.get("email") or "").lower() == (request.get("approver") or "").lower()
+
+
 def invoke_workflow(request, approval_required, notification_config, team_config):
     workflow = None
+    self_actioned = request["status"] in ["approved", "rejected"] and is_self_actioned(request)
     if approval_required and request["status"] == "pending":
         print("sending approval")
         workflow = approval
-    elif approval_required and request["status"] == "approved" and request["email"] != request["approver"]:
+    elif approval_required and request["status"] == "approved" and not self_actioned:
         print("scheduling session")
         workflow = schedule
-    elif approval_required and request["status"] == "rejected" and request["email"] != request["approver"]:
+    elif approval_required and request["status"] == "rejected" and not self_actioned:
         print("rejecting request")
         workflow = reject
     elif request["status"] == "revoked":
@@ -346,7 +361,7 @@ def invoke_workflow(request, approval_required, notification_config, team_config
     elif request["status"] == "cancelled":
         print("cancelling request")
         workflow = reject
-    elif approval_required and request["status"] in ["approved","rejected"] and request["email"] == request["approver"]:
+    elif approval_required and self_actioned:
         print("Error: Invalid Approver")
         input = {
                 'id': request["id"],
@@ -359,25 +374,28 @@ def invoke_workflow(request, approval_required, notification_config, team_config
         invoke_approval_sm(request, workflow, notification_config, team_config)
 
 def get_email(username):
-    cognito = boto3.client('cognito-idp', config=Config(user_agent_extra="team-idc"))
-    next_page = None
-    kwargs = {
-        'UserPoolId': user_pool_id,
-        "Filter": f"username = \"{username}\"",
-        "AttributesToGet": [
-            "email"
-        ],
-    }
-    users_remain = True
-    while(users_remain):
-        if next_page:
-            kwargs['PaginationToken'] = next_page
-        response = cognito.list_users(**kwargs)
-        next_page = response.get('PaginationToken', None)
-        users_remain = next_page is not None
+    """Primary email of a TEAM user, read from IAM Identity Center.
 
-    email_id = response['Users'][0]['Attributes'][0]['Value']
-    return email_id
+    The Cognito email attribute is not used: the app client can write it, so a
+    signed-in user could change it. This value decides who may approve a
+    request and which Jira user a ticket must be assigned to, so it has to come
+    from the identity source. Raises if the user or email cannot be found.
+    """
+    idc_username = username.split("_", 1)[1] if "_" in username else username
+    user_id = get_user(idc_username)
+    if not user_id:
+        raise ValueError(f"No Identity Center user for {username}")
+    client = boto3.client('identitystore')
+    response = client.describe_user(
+        IdentityStoreId=sso_instance['IdentityStoreId'],
+        UserId=user_id
+    )
+    emails = [e for e in response.get('Emails', []) if e and e.get('Value')]
+    primary = [e for e in emails if e.get('Primary')]
+    chosen = (primary or emails)
+    if not chosen:
+        raise ValueError(f"No email in Identity Center for {username}")
+    return chosen[0]['Value']
 
 def get_ou(id):
     client = boto3.client('organizations')
@@ -541,9 +559,18 @@ def request_is_updated(status,data,username,request_id):
         asyncio.run(updateRequestDetails(request_id, username, data["accountId"]["S"], data["roleId"]["S"]))
         print("updating request details")
     elif status in ["approved","rejected"] and "approver" not in data.keys():
-        updateApproverDetails(request_id,data["approverId"]["S"])
+        if "approverId" not in data:
+            # Only the API stamps approverId; a row without it was not approved through it.
+            print("Error - approved or rejected without an approver")
+            updateRequest({'id': request_id, 'status': 'error'})
+        else:
+            updateApproverDetails(request_id,data["approverId"]["S"])
     elif status == "revoked" and "revoker" not in data.keys():
-        updateRevokerDetails(request_id,data["revokerId"]["S"])
+        if "revokerId" not in data:
+            print("Error - revoked without a revoker")
+            updateRequest({'id': request_id, 'status': 'error'})
+        else:
+            updateRevokerDetails(request_id,data["revokerId"]["S"])
     else:
         updated = True
     return updated
@@ -555,6 +582,53 @@ def get_auto_approval_policies(group_ids):
         if item:
             policies.append(item)
     return policies
+
+
+def query_appsync(query, variables):
+    """Run a GraphQL operation as this function's role. Raises on any error."""
+    session = boto3.session.Session()
+    credentials = session.get_credentials().get_frozen_credentials()
+    endpoint = os.environ.get('API_TEAM_GRAPHQLAPIENDPOINTOUTPUT', None)
+    response = requests.post(
+        endpoint,
+        auth=AWSV4Sign(credentials, session.region_name, 'appsync'),
+        json={"query": query, "variables": variables},
+        headers={"Content-Type": "application/json"},
+        timeout=10,
+    ).json()
+    if response.get("errors"):
+        raise RuntimeError(f"AppSync returned errors: {response['errors']}")
+    return response["data"]
+
+
+# Reads the byApproverAndStatus index, so only auto-approved requests are read.
+LIST_AUTO_APPROVED = """
+    query AutoApproved($approverId: String!, $filter: ModelrequestsFilterInput, $nextToken: String) {
+        requestByApproverAndStatus(approverId: $approverId, filter: $filter, limit: 1000, nextToken: $nextToken) {
+            items { id ticketNo }
+            nextToken
+        }
+    }
+"""
+
+
+def count_auto_approvals(ticket_key, pattern, request_id):
+    """Number of other requests already auto-approved on this ticket."""
+    count = 0
+    next_token = None
+    while True:
+        data = query_appsync(LIST_AUTO_APPROVED, {
+            "approverId": auto_approval.APPROVER_ID,
+            "filter": {"ticketNo": {"contains": ticket_key}},
+            "nextToken": next_token,
+        })["requestByApproverAndStatus"]
+        for item in data.get("items") or []:
+            # "contains" also matches longer keys (ABC-1 in ABC-12); compare the parsed key.
+            if item["id"] != request_id and auto_approval.find_ticket_key(pattern, item.get("ticketNo")) == ticket_key:
+                count += 1
+        next_token = data.get("nextToken")
+        if not next_token:
+            return count
 
 
 def ticket_client():
@@ -579,12 +653,19 @@ def try_auto_approve(request, userId, item_settings):
         def check_ticket(key, email):
             nonlocal client
             client = client or ticket_client()
-            return client.check(key, email)
+            return client.check(
+                key, email,
+                required_statuses=auto_approval.required_statuses(item_settings),
+                allow_self_reported=bool(item_settings.get("ticketAllowSelfReported")),
+            )
+
+        pattern = item_settings.get("ticketKeyPattern") or auto_approval.DEFAULT_TICKET_KEY_PATTERN
 
         decision = auto_approval.evaluate(
             request, item_settings, policies,
             accounts_for_ou=lambda ou_id: list_account_for_ou(ou_id) or [],
             check_ticket=check_ticket,
+            prior_approvals=lambda key: count_auto_approvals(key, pattern, request["id"]),
         )
     except Exception as error:
         print(f"Auto-approval skipped, evaluation failed: {error}")
@@ -623,7 +704,15 @@ def process_record(data):
     status = data["status"]["S"]
     username = data["username"]["S"]
     request_id = data["id"]["S"]
-    if request_is_updated(status,data,username,request_id):
+    try:
+        updated = request_is_updated(status,data,username,request_id)
+    except ValueError as error:
+        # No Identity Center user or email for the requester, approver or revoker.
+        # Fail the request visibly instead of retrying and leaving it pending.
+        print(f"Error - {error}")
+        updateRequest({'id': request_id, 'status': 'error'})
+        return
+    if updated:
         settings = check_settings()
         approval_required = settings["approval_required"]
         notification_config = settings["notification_config"]
