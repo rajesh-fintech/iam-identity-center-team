@@ -311,25 +311,6 @@ export const onCreateRequests = /* GraphQL */ `
     }
   }
 `;
-export const onUpdateSessions = /* GraphQL */ `
-  subscription OnUpdateSessions($id: String) {
-    onUpdateSessions(id: $id) {
-      id
-      startTime
-      endTime
-      username
-      accountId
-      role
-      approver_ids
-      queryId
-      expireAt
-      createdAt
-      updatedAt
-      owner
-      __typename
-    }
-  }
-`;
 export const onPublishPolicy = /* GraphQL */ `
   subscription OnPublishPolicy {
     onPublishPolicy {

@@ -1,0 +1,18 @@
+## [Start] Initialization default values. **
+$util.qr($ctx.stash.put("defaultValues", $util.defaultIfNull($ctx.stash.defaultValues, {})))
+#set( $updatedAt = $util.time.nowISO8601() )
+$util.qr($ctx.stash.defaultValues.put("updatedAt", $updatedAt))
+
+## A session row records which CloudTrail Lake query holds the activity for a
+## request. Only teamgetLogs (IAM) writes it; if the people who can read the row
+## could also edit it, a requester could point their session at a different
+## query. They can still delete the row, which only discards the cached result.
+#if( $util.authType() != "IAM Authorization" )
+	$util.unauthorized()
+#end
+
+$util.toJson({
+  "version": "2018-05-29",
+  "payload": {}
+})
+## [End] Initialization default values. **

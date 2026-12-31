@@ -272,7 +272,9 @@ function AuditSessions(props) {
     let filter = {
       or: [{ status: { eq: "ended" } }, { status: { eq: "revoked" } }, { status: { eq: "in progress" } }, { status: { eq: "scheduled" } }],
     };
-    sessions(filter).then((items) => {
+    sessions(filter).then((result) => {
+      // The service returns an error object instead of a list when the query fails.
+      const items = Array.isArray(result) ? result : [];
       items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
       setAllItems(items);
       setTableLoading(false);
