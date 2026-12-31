@@ -4,10 +4,14 @@
 // Amazon Web Services, Inc. or Amazon Web Services EMEA SARL or both.
 import React, { useState, useEffect, useRef } from "react";
 import {
+  Alert,
   Box,
   Button,
+  ColumnLayout,
   Header,
   Pagination,
+  Select,
+  StatusIndicator,
   Table,
   TextFilter,
   CollectionPreferences,
@@ -15,43 +19,138 @@ import {
 } from "@awsui/components-react";
 import { useCollection } from "@awsui/collection-hooks";
 import { getSessionLogs, fetchLogs, getSession, deleteSessionLogs } from "../Shared/RequestService";
-import { API, graphqlOperation } from "aws-amplify";
-import {
-  onUpdateSessions,
-} from "../../graphql/subscriptions";
 import "../../index.css";
 import { CSVLink } from "react-csv";
 import { csvSafe } from "../Shared/Csv";
+import { summarize, needsRefresh, pastRetention, VIEWS } from "../Shared/Activity";
+
+// Events are fetched a page (1,000) at a time; stop here and say so rather than
+// load an unbounded session into the browser.
+const MAX_PAGES = 40;
+const MAX_EVENTS = 20000;
+const POLL_INTERVAL_MS = 2000;
+const POLL_TIMEOUT_MS = 180000;
+
+const access = (item) => (item.readOnly === false ? "Write" : item.readOnly === true ? "Read" : "-");
 
 const COLUMN_DEFINITIONS = [
   {
-    id: "eventID",
-    sortingField: "eventID",
-    header: "eventID",
-    cell: (item) => item.eventID,
-    minWidth: 180,
+    id: "eventTime",
+    sortingField: "eventTime",
+    header: "Time (UTC)",
+    cell: (item) => item.eventTime,
+    minWidth: 190,
   },
   {
     id: "eventName",
     sortingField: "eventName",
-    header: "eventName",
+    header: "Action",
     cell: (item) => item.eventName,
     minWidth: 200,
   },
   {
     id: "eventSource",
     sortingField: "eventSource",
-    header: "eventSource",
+    header: "Service",
     cell: (item) => item.eventSource,
+    minWidth: 190,
+  },
+  {
+    id: "awsRegion",
+    sortingField: "awsRegion",
+    header: "Region",
+    cell: (item) => item.awsRegion || "-",
+    minWidth: 120,
+  },
+  {
+    id: "access",
+    sortingComparator: (a, b) => access(a).localeCompare(access(b)),
+    header: "Access",
+    cell: (item) => access(item),
+    minWidth: 90,
+  },
+  {
+    id: "result",
+    sortingField: "errorCode",
+    header: "Result",
+    cell: (item) =>
+      item.errorCode ? (
+        <StatusIndicator type="error">{item.errorCode}</StatusIndicator>
+      ) : (
+        <StatusIndicator type="success">Succeeded</StatusIndicator>
+      ),
+    minWidth: 170,
+  },
+  {
+    id: "sourceIPAddress",
+    sortingField: "sourceIPAddress",
+    header: "Source IP",
+    cell: (item) => item.sourceIPAddress || "-",
+    minWidth: 150,
+  },
+  {
+    id: "resources",
+    header: "Resources",
+    cell: (item) => item.resources || "-",
+    minWidth: 240,
+  },
+  {
+    id: "requestParameters",
+    header: "Request parameters",
+    cell: (item) => item.requestParameters || "-",
+    minWidth: 300,
+  },
+  {
+    id: "errorMessage",
+    header: "Error message",
+    cell: (item) => item.errorMessage || "-",
+    minWidth: 240,
+  },
+  {
+    id: "userAgent",
+    sortingField: "userAgent",
+    header: "User agent",
+    cell: (item) => item.userAgent || "-",
     minWidth: 200,
   },
   {
-    id: "eventTime",
-    sortingField: "eventTime",
-    header: "eventTime",
-    cell: (item) => item.eventTime,
+    id: "eventType",
+    sortingField: "eventType",
+    header: "Event type",
+    cell: (item) => item.eventType || "-",
+    minWidth: 150,
+  },
+  {
+    id: "eventID",
+    sortingField: "eventID",
+    header: "Event ID",
+    cell: (item) => item.eventID,
     minWidth: 180,
   },
+  {
+    id: "requestID",
+    sortingField: "requestID",
+    header: "Request ID",
+    cell: (item) => item.requestID || "-",
+    minWidth: 180,
+  },
+];
+
+const DEFAULT_COLUMNS = [
+  "eventTime",
+  "eventName",
+  "eventSource",
+  "awsRegion",
+  "access",
+  "result",
+  "sourceIPAddress",
+  "resources",
+];
+
+const VIEW_OPTIONS = [
+  { value: "all", label: "All actions" },
+  { value: "write", label: "Write actions" },
+  { value: "failed", label: "Failed or denied" },
 ];
 
 const MyCollectionPreferences = ({ preferences, setPreferences }) => {
@@ -63,28 +162,24 @@ const MyCollectionPreferences = ({ preferences, setPreferences }) => {
       preferences={preferences}
       onConfirm={({ detail }) => setPreferences(detail)}
       pageSizePreference={{
-        title: "Page size",
+        title: "Page size",
         options: [
-          { value: 10, label: "10 Logs" },
-          { value: 30, label: "30 Logs" },
-          { value: 50, label: "50 Logs" },
+          { value: 10, label: "10 actions" },
+          { value: 30, label: "30 actions" },
+          { value: 50, label: "50 actions" },
+          { value: 100, label: "100 actions" },
         ],
       }}
       wrapLinesPreference={{
-        label: "Wrap lines",
-        description: "Check to see all the text and wrap the lines",
+        label: "Wrap lines",
+        description: "Check to see all the text and wrap the lines",
       }}
       visibleContentPreference={{
-        title: "Select visible columns",
+        title: "Select visible columns",
         options: [
           {
-            label: "Log properties",
-            options: [
-              { id: "eventID", label: "eventID" },
-              { id: "eventName", label: "eventName" },
-              { id: "eventSource", label: "eventSource" },
-              { id: "eventTime", label: "eventTime" },
-            ],
+            label: "Event properties",
+            options: COLUMN_DEFINITIONS.map((c) => ({ id: c.id, label: c.header })),
           },
         ],
       }}
@@ -104,14 +199,33 @@ function EmptyState({ title, subtitle, action }) {
   );
 }
 
+const Stat = ({ label, children }) => (
+  <div>
+    <Box variant="awsui-key-label">{label}</Box>
+    <Box variant="awsui-value-large">{children}</Box>
+  </div>
+);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function Logs(props) {
+  const id = props.item.id;
   const [allItems, setAllItems] = useState([]);
+  const [view, setView] = useState(VIEW_OPTIONS[0]);
+  const [session, setSession] = useState(null);
+  const [error, setError] = useState(null);
+  const [truncated, setTruncated] = useState(false);
+  const [tableLoading, setTableLoading] = useState(true);
   const csvLink = useRef();
+  // Bumped on every load and on unmount so a superseded load stops updating state.
+  const loadId = useRef(0);
   const [preferences, setPreferences] = useState({
-    pageSize: 10,
-    visibleContent: ["eventID", "eventName", "eventSource", "eventTime"],
+    pageSize: 30,
+    wrapLines: true,
+    visibleContent: DEFAULT_COLUMNS,
   });
 
+  const viewItems = allItems.filter(VIEWS[view.value]);
   const {
     items,
     actions,
@@ -119,12 +233,17 @@ function Logs(props) {
     collectionProps,
     filterProps,
     paginationProps,
-  } = useCollection(allItems, {
+  } = useCollection(viewItems, {
     filtering: {
-      empty: <EmptyState title="No logs" subtitle="No logs to display" />,
+      empty: (
+        <EmptyState
+          title="No activity"
+          subtitle="No actions were recorded for this session. Events are only available for the retention period of the CloudTrail Lake event data store."
+        />
+      ),
       noMatch: (
         <EmptyState
-          title="No matches"
+          title="No matches"
           subtitle="Your search didn't return any records."
           action={
             <Button onClick={() => actions.setFiltering("")}>
@@ -139,181 +258,245 @@ function Logs(props) {
     selection: {},
   });
 
-  const { selectedItems } = collectionProps;
-  const [tableLoading, setTableLoading] = useState(true);
-  const [refreshLoading, setRefreshLoading] = useState(false);
+  // Access that has not started has no activity to query.
+  const notStarted = props.item.status === "scheduled";
 
   useEffect(() => {
-    views();
-    updateEvent()
-    setRefreshLoading(false);
+    if (notStarted) setTableLoading(false);
+    else load(false);
+    return () => {
+      loadId.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleRefresh() {
-    setRefreshLoading(true);
-    setTableLoading(true);
-    views();
-  }
-
-  async function addMeta(items) {
-    // eslint-disable-next-line array-callback-return
-    items.map((item) => {
-      item.username = props.item.email;
-      item.accountName = props.item.accountName;
-      item.accountId = props.item.accountId;
-    });
-    return items;
-  }
-
-  function AddSessionLogs(expiry,endTime,username) {
-    const data = {
-      id: props.item.id,
-      startTime: props.item.startTime,
-      endTime: endTime,
-      username: username,
-      accountId: props.item.accountId,
-      role: props.item.role,
-      approver_ids: props.item.approver_ids,
-      expireAt: expiry
-    };
-    getSessionLogs(data)
-  }
-
-  function getQueryId(){
-    const username = props.item.username
-    if (props.item.status === "in progress") {
-        const expiry = Math.floor(Date.now() / 1000);
-        const endTime = new Date().toISOString();
-        const args = {
-          id: props.item.id,
-        };
-        deleteSessionLogs(args).then(() => {
-          AddSessionLogs(expiry,endTime,username)
-        })
-    } else {
-      getSession(props.item.id).then((data) => {
-        if (data !== null) {
-          getLogs(data.queryId);
-        } else {
-          const expiry = Math.floor(Date.now() / 1000) + 432000 
-          // Add an extra hour to end time to compensate PS session duration
-          const endTime = new Date(Date.parse(props.item.endTime) + 60 * 60 * 1000).toISOString()
-          AddSessionLogs(expiry,endTime,username)
-        }
-      })
+  // Ask teamgetLogs to run the query. Someone else may have asked for the same
+  // session at the same moment, in which case their row serves both.
+  async function requestQuery() {
+    try {
+      await getSessionLogs(id);
+    } catch (err) {
+      const exists = (err?.errors || []).some((e) => /ConditionalCheckFailed/.test(e.errorType || ""));
+      if (!exists) throw err;
     }
   }
-  
-  function getLogs(queryId) {
-    let args = {
-      queryId: queryId,
-    };
-    fetchLogs(args).then((items) => {
-      if (items) {
-        addMeta(items).then((items) => {
-          setAllItems(items);
-        });
+
+  // Wait for teamgetLogs to run the query and write its status to the row.
+  async function waitForQuery(current) {
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    let missing = 0;
+    let retried = false;
+    while (Date.now() < deadline) {
+      if (loadId.current !== current) return null;
+      const row = await getSession(id);
+      if (row && row.queryStatus) return row;
+      missing = row ? 0 : missing + 1;
+      if (missing >= 3) {
+        // teamgetLogs removes the row when the caller is not the requester, an
+        // approver of the request, or an auditor. A row can also vanish when
+        // another viewer refreshes, so ask once more before concluding that.
+        if (retried) throw new Error("You are not allowed to view the activity of this session.");
+        retried = true;
+        missing = 0;
+        await requestQuery();
       }
-      setTableLoading(false);
-      setRefreshLoading(false)
-    });
+      await sleep(POLL_INTERVAL_MS);
+    }
+    throw new Error("The activity query did not finish in time. Try again in a few minutes.");
   }
 
-
-  function views() {
-    getQueryId()
+  async function load(force) {
+    const current = (loadId.current += 1);
+    setTableLoading(true);
+    setError(null);
+    setSession(null);
+    setTruncated(false);
+    try {
+      let row = await getSession(id);
+      // The view may have been closed, or refreshed again, while waiting: do
+      // not start a query nobody will look at.
+      if (loadId.current !== current) return;
+      if (row && needsRefresh(row, Date.now(), force)) {
+        await deleteSessionLogs(id);
+        row = null;
+      }
+      if (loadId.current !== current) return;
+      if (!row) await requestQuery();
+      if (!row || !row.queryStatus) row = await waitForQuery(current);
+      if (loadId.current !== current) return;
+      setSession(row);
+      if (row.queryStatus !== "FINISHED") {
+        throw new Error(`The activity query ended with status ${row.queryStatus}. Try again in a few minutes.`);
+      }
+      let events = [];
+      let nextToken = null;
+      let pages = 0;
+      do {
+        const page = await fetchLogs({ id, nextToken });
+        if (loadId.current !== current) return;
+        events = events.concat((page.items || []).filter(Boolean));
+        nextToken = page.nextToken;
+        pages += 1;
+        setAllItems(events);
+      } while (nextToken && pages < MAX_PAGES);
+      setAllItems(events);
+      setTruncated(Boolean(nextToken));
+    } catch (err) {
+      if (loadId.current !== current) return;
+      const message = err?.errors?.[0]?.message || err?.message || "The activity could not be loaded.";
+      setAllItems([]);
+      setError(message);
+    } finally {
+      if (loadId.current === current) setTableLoading(false);
+    }
   }
 
-  function updateEvent() {
-    API.graphql(
-      graphqlOperation(onUpdateSessions, {
-        filter: {
-          id: { eq: props.item.id },
-        },
+  function exportItems() {
+    return csvSafe(
+      allItems.map((item) => {
+        const { __typename, ...event } = item;
+        return {
+          requestId: id,
+          requester: props.item.email,
+          accountId: props.item.accountId,
+          accountName: props.item.accountName,
+          role: props.item.role,
+          ...event,
+        };
       })
-    ).subscribe({
-      next: ({ value }) => {
-        getLogs(value.data.onUpdateSessions.queryId);
-      },
-      error: (error) => console.warn(error),
-    });
+    );
   }
 
-  function handleDownload() {
-    csvLink.current.link.click();
-  }
+  const summary = summarize(allItems);
 
   return (
     <div className="container">
-      <Table
-        {...collectionProps}
-        resizableColumns="true"
-        loading={tableLoading}
-        loadingText="Fetching session logs"
-        header={
-          <Header
-            counter={
-              selectedItems.length
-                ? `(${selectedItems.length}/${allItems.length})`
-                : `(${allItems.length})`
-            }
-            description="Session activity logs are delivered in near real time"
-            actions={
-              <SpaceBetween size="s" direction="horizontal">
-              {props.item.status === "in progress" &&
-                <Button
-                  iconName="refresh"
-                  onClick={handleRefresh}
-                  loading={refreshLoading}
-                />
-                }
-                
-                <div>
+      <SpaceBetween size="m">
+        {error && (
+          <Alert type="error" header="Session activity could not be loaded">
+            {error}
+          </Alert>
+        )}
+        {!error && session && session.complete !== true && (
+          <Alert type="info" header="This session can still gain activity">
+            Results are as of {new Date(session.updatedAt).toLocaleString()}. Credentials issued
+            during the session stay valid for the permission set's session duration after access
+            ends, and CloudTrail delivers events with a delay of several minutes. Refresh to run
+            the query again.
+          </Alert>
+        )}
+        {notStarted && (
+          <Alert type="info" header="This access has not started">
+            Activity is available once the elevated access begins.
+          </Alert>
+        )}
+        {!error && !tableLoading && !notStarted && pastRetention(props.item.startTime) && (
+          <Alert type="warning" header="Activity may no longer be available">
+            This session started more than 7 days ago. The CloudTrail Lake event data store keeps
+            events for its retention period (7 days as deployed by TEAM), so events older than
+            that are missing here even though they happened.
+          </Alert>
+        )}
+        {truncated && (
+          <Alert type="warning" header="Not all activity is shown">
+            This session has more events than are loaded here (up to{" "}
+            {MAX_EVENTS.toLocaleString()}). The most recent are shown; query the CloudTrail Lake event data store directly for the rest.
+          </Alert>
+        )}
+        {summary.roleAssumptions > 0 && (
+          <Alert type="warning" header="Another role was assumed during this session">
+            {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}. Actions
+            performed with the assumed role are recorded under that role and are not listed here.
+            Check the request parameters of the AssumeRole events for the role and follow it up in
+            CloudTrail.
+          </Alert>
+        )}
+        <ColumnLayout columns={4} variant="text-grid">
+          <Stat label="Actions">{summary.total}</Stat>
+          <Stat label="Write actions">{summary.writes}</Stat>
+          <Stat label="Failed (of which denied)">
+            {summary.failed} ({summary.denied})
+          </Stat>
+          <Stat label="Services / Regions / Source IPs">
+            {summary.services} / {summary.regions} / {summary.sourceIps}
+          </Stat>
+        </ColumnLayout>
+        <Table
+          {...collectionProps}
+          resizableColumns="true"
+          wrapLines={preferences.wrapLines}
+          loading={tableLoading}
+          loadingText="Querying CloudTrail for session activity"
+          header={
+            <Header
+              counter={
+                viewItems.length !== allItems.length
+                  ? `(${viewItems.length}/${allItems.length})`
+                  : `(${allItems.length})`
+              }
+              description="Management events recorded by CloudTrail for the requester, role and account of this session, newest first"
+              actions={
+                <SpaceBetween size="s" direction="horizontal">
                   <Button
-                    disabled={allItems.length === 0}
-                    variant="primary"
-                    onClick={handleDownload}
-                    iconName="download"
-                    iconAlign="left"
-                  >
-                    Download
-                  </Button>
-                  <CSVLink
-                    data={csvSafe(allItems)}
-                    filename="session_logs.csv"
-                    className="hidden"
-                    ref={csvLink}
-                    target="_blank"
+                    iconName="refresh"
+                    ariaLabel="Run the activity query again"
+                    onClick={() => load(true)}
+                    loading={tableLoading}
+                    disabled={notStarted}
                   />
-                </div>
-              </SpaceBetween>
-            }
-          >
-            Session activity logs
-          </Header>
-        }
-        filter={
-          <div className="input-container">
-            <TextFilter
-              {...filterProps}
-              filteringPlaceholder="Search Logs"
-              countText={filteredItemsCount}
-              className="input-filter"
+                  <div>
+                    <Button
+                      disabled={allItems.length === 0 || tableLoading}
+                      variant="primary"
+                      onClick={() => csvLink.current.link.click()}
+                      iconName="download"
+                      iconAlign="left"
+                    >
+                      Download
+                    </Button>
+                    <CSVLink
+                      data={exportItems()}
+                      filename={`session_activity_${id}.csv`}
+                      className="hidden"
+                      ref={csvLink}
+                      target="_blank"
+                    />
+                  </div>
+                </SpaceBetween>
+              }
+            >
+              Session activity
+            </Header>
+          }
+          filter={
+            <div className="input-container">
+              <TextFilter
+                {...filterProps}
+                filteringPlaceholder="Search activity"
+                countText={`${filteredItemsCount} matches`}
+                className="input-filter"
+              />
+              <Select
+                className="select-filter"
+                selectedOption={view}
+                onChange={({ detail }) => setView(detail.selectedOption)}
+                options={VIEW_OPTIONS}
+                selectedAriaLabel="Selected"
+              />
+            </div>
+          }
+          columnDefinitions={COLUMN_DEFINITIONS}
+          visibleColumns={preferences.visibleContent}
+          pagination={<Pagination {...paginationProps} />}
+          preferences={
+            <MyCollectionPreferences
+              preferences={preferences}
+              setPreferences={setPreferences}
             />
-          </div>
-        }
-        columnDefinitions={COLUMN_DEFINITIONS}
-        visibleColumns={preferences.visibleContent}
-        pagination={<Pagination {...paginationProps} />}
-        preferences={
-          <MyCollectionPreferences
-            preferences={preferences}
-            setPreferences={setPreferences}
-          />
-        }
-        items={items}
-      />
+          }
+          items={items}
+        />
+      </SpaceBetween>
     </div>
   );
 }

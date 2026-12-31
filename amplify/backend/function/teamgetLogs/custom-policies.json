@@ -3,6 +3,7 @@
     "Action": [
       "cloudtrail:DescribeQuery",
       "cloudtrail:StartQuery",
+      "cloudtrail:CancelQuery",
       "cloudtrail:GetQueryResults"],
     "Resource": ["*"]
   }

@@ -120,6 +120,8 @@ export const createSessions = /* GraphQL */ `
       role
       approver_ids
       queryId
+      queryStatus
+      complete
       expireAt
       createdAt
       updatedAt
@@ -142,6 +144,8 @@ export const updateSessions = /* GraphQL */ `
       role
       approver_ids
       queryId
+      queryStatus
+      complete
       expireAt
       createdAt
       updatedAt
@@ -164,6 +168,8 @@ export const deleteSessions = /* GraphQL */ `
       role
       approver_ids
       queryId
+      queryStatus
+      complete
       expireAt
       createdAt
       updatedAt

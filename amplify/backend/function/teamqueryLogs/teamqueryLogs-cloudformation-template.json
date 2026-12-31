@@ -18,6 +18,10 @@
     },
     "customcloudtrailLakeEventDataStoreOutput": {
       "Type": "String"
+    },
+    "apiteamGraphQLAPIIdOutput": {
+      "Type": "String",
+      "Default": "apiteamGraphQLAPIIdOutput"
     }
   },
   "Conditions": {
@@ -78,6 +82,16 @@
             },
             "EVENT_DATA_STORE": {
               "Ref": "customcloudtrailLakeEventDataStoreOutput"
+            },
+            "REQUESTS_TABLE_NAME": {
+              "Fn::ImportValue": {
+                "Fn::Sub": "${apiteamGraphQLAPIIdOutput}:GetAtt:requestsTable:Name"
+              }
+            },
+            "SESSIONS_TABLE_NAME": {
+              "Fn::ImportValue": {
+                "Fn::Sub": "${apiteamGraphQLAPIIdOutput}:GetAtt:sessionsTable:Name"
+              }
             }
           }
         },
@@ -199,6 +213,55 @@
         ]
       },
       "DependsOn": "LambdaExecutionRole"
+    },
+    "SessionTablesReadPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "DependsOn": "LambdaExecutionRole",
+      "Properties": {
+        "PolicyName": "session-tables-read",
+        "Roles": [
+          {
+            "Ref": "LambdaExecutionRole"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": [
+                    "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${table}",
+                    {
+                      "table": {
+                        "Fn::ImportValue": {
+                          "Fn::Sub": "${apiteamGraphQLAPIIdOutput}:GetAtt:requestsTable:Name"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "Fn::Sub": [
+                    "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${table}",
+                    {
+                      "table": {
+                        "Fn::ImportValue": {
+                          "Fn::Sub": "${apiteamGraphQLAPIIdOutput}:GetAtt:sessionsTable:Name"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
     }
   },
   "Outputs": {
