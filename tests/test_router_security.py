@@ -232,6 +232,44 @@ class FailLoudlyTests(unittest.TestCase):
                 router.list_idc_group_membership("user-1")
 
 
+class EligibilityTests(unittest.TestCase):
+    DEV_8H = {"accounts": [{"id": "dev"}], "permissions": [{"id": "admin"}], "approvalRequired": True, "duration": "8"}
+    PROD_1H = {"accounts": [{"id": "prod"}], "permissions": [{"id": "admin"}], "approvalRequired": True, "duration": "1"}
+    PROD_1H_NO_APPROVAL = {**PROD_1H, "approvalRequired": False}
+    PROD_8H = {**PROD_1H, "duration": "8"}
+
+    def decide(self, policies, account="prod", hours="8"):
+        return router.evaluate_eligibility({"accountId": account, "roleId": "admin", "time": hours}, policies)
+
+    def test_a_longer_limit_on_another_account_does_not_carry_over(self):
+        self.assertIsNone(self.decide([self.DEV_8H, self.PROD_1H]))
+        self.assertEqual(self.decide([self.DEV_8H, self.PROD_1H], hours="1"), {"approval": True})
+        self.assertEqual(self.decide([self.DEV_8H, self.PROD_1H], account="dev"), {"approval": True})
+
+    def test_a_short_no_approval_policy_does_not_free_a_long_request_from_approval(self):
+        policies = [self.PROD_1H_NO_APPROVAL, self.PROD_8H]
+        self.assertEqual(self.decide(policies, hours="8"), {"approval": True})
+        self.assertEqual(self.decide(policies, hours="1"), {"approval": False})
+
+    def test_the_order_of_policies_does_not_matter(self):
+        for policies in ([self.DEV_8H, self.PROD_1H], [self.PROD_1H, self.DEV_8H]):
+            self.assertIsNone(self.decide(policies))
+
+    def test_not_covered_at_all(self):
+        self.assertIsNone(self.decide([self.DEV_8H]))
+        self.assertIsNone(self.decide([]))
+
+    def test_a_duration_below_one_hour_is_refused(self):
+        self.assertIsNone(self.decide([self.PROD_8H], hours="0"))
+        self.assertIsNone(self.decide([self.PROD_8H], hours="-1"))
+
+    def test_each_policy_reports_its_own_limit(self):
+        items = {"u": {"Item": {"duration": "8", "accounts": [{"id": "dev"}], "ous": [], "permissions": [], "approvalRequired": True}},
+                 "g": {"Item": {"duration": "1", "accounts": [{"id": "prod"}], "ous": [], "permissions": [], "approvalRequired": True}}}
+        with mock.patch.object(router, "get_entitlements", side_effect=lambda i: items[i]):
+            self.assertEqual([p["duration"] for p in router.getEntitlements("u", ["g"])], ["8", "1"])
+
+
 class GetEmailTests(unittest.TestCase):
     def identitystore(self, emails):
         client = mock.Mock()

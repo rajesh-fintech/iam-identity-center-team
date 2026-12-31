@@ -41,9 +41,9 @@ Before TEAM application can be used fully, an administrator is required to confi
     Read the [security considerations]({% link docs/overview/security.md %}) section for more information.
     {: .note}
 9. Specify a *Max duration* in hours that can be requested by an entity.
-  > If a user belongs to multiple groups with different policies, the effective *max duration* is the maximum value across the policies
+  > The *max duration* of a policy applies to the accounts and permission sets of that policy. If more than one of a user's policies covers the requested account and permission set, the largest of their values applies. A policy for other accounts or permission sets has no effect on the request, and a policy that needs no approval only removes approval for requests within its own *max duration*.
 10. Use *Approval required* tickbox to specify if approval is required or not for elevated access requested. Note: This configuration is disregarded if the approval workflow is disabled globally in the TEAM settings.
-  > If a user belongs to multiple groups with different policies, an approval required policy will take precedence over an approval not required policy.
+  > If more than one of a user's policies covers the requested account and permission set, approval is not required when any of them needs no approval and allows the requested duration.
 10. Click on *Add eligibiliy policy*.
 
 ### Eligibility policy configuration demo
@@ -83,7 +83,7 @@ An administrator can configure global TEAM application settings, such as:
   - **Require justification**: Determines if the **justification** input form field is mandatory when creating a TEAM elevated access request.
   - **Require ticket number**: Determines if users are required to provide a ticket number for issue tracking when making an elevated access request or configuring admin policies.
   - **Maximum request duration**: Determines the maximum elevated access duration in hours (between 1-8000 hours / ~ 1 year) that can be requested by all users.
-    > The maximum request duration configured in an eligibility policy for an entity (user or group) overrides this setting.
+    > This is the upper limit for every request. An eligibility policy can set a lower limit for its accounts and permission sets, not a higher one.
   - **Request expiry timeout**: Determines how long a TEAM request remains in the pending state. If the request is not approved/rejected by an approver in this time, the request expires and will need to be resubmitted. Default expiry timeout is ***3 hours***
 - Notification settings
   - **Send email notifications**: Determines if email notifications via Amazon SES are enabled.
