@@ -43,6 +43,47 @@ def event(**overrides):
     return e
 
 
+IN_PROGRESS_GRANT = {"AccountAssignmentCreationStatus": {"Status": "IN_PROGRESS"}}
+IN_PROGRESS_REVOKE = {"AccountAssignmentDeletionStatus": {"Status": "IN_PROGRESS"}}
+
+
+class ResolveStatusTests(unittest.TestCase):
+    def status(self, **fields):
+        return notifications.resolve_status({"approvalRequired": True, "status": "approved", **fields})
+
+    def test_failed_revoke_is_an_error_not_a_started_session(self):
+        self.assertEqual(self.status(grant=IN_PROGRESS_GRANT, statusError={"Error": "AccessDenied"}), "error")
+
+    def test_failed_manual_revoke_is_an_error(self):
+        self.assertEqual(self.status(status="revoked", statusError={"Error": "AccessDenied"}), "error")
+
+    def test_failed_grant_is_an_error_not_an_approval(self):
+        self.assertEqual(self.status(statusError={"Error": "AccessDenied"}), "error")
+        self.assertEqual(self.status(approvalRequired=False, status="pending", statusError={"Error": "x"}), "error")
+
+    def test_session_that_ends_without_a_delete_is_ended(self):
+        # Another session still holds the assignment, so there is no revoke result.
+        self.assertEqual(self.status(grant=IN_PROGRESS_GRANT, targetStatus="ended"), "ended")
+
+    def test_revoke_without_approval_is_ended_not_scheduled(self):
+        self.assertEqual(self.status(approvalRequired=False, status="revoked", revoke=IN_PROGRESS_REVOKE), "ended")
+
+    def test_normal_lifecycle(self):
+        self.assertEqual(self.status(status="pending"), "pending")
+        self.assertEqual(self.status(), "approved")
+        self.assertEqual(self.status(approvalRequired=False, status="pending"), "scheduled")
+        self.assertEqual(self.status(grant=IN_PROGRESS_GRANT), "granted")
+        self.assertEqual(self.status(approvalRequired=False, status="pending", grant=IN_PROGRESS_GRANT), "granted")
+        self.assertEqual(self.status(grant=IN_PROGRESS_GRANT, revoke=IN_PROGRESS_REVOKE), "ended")
+        for status in ("rejected", "cancelled", "expired"):
+            self.assertEqual(self.status(status=status), status)
+
+    def test_error_notification_is_sent_for_a_failed_revoke(self):
+        with mock.patch.object(notifications, "send_ses_notification") as ses:
+            notifications.lambda_handler(event(status="approved", grant=IN_PROGRESS_GRANT, statusError={"Error": "AccessDenied"}), None)
+        self.assertIn("rror", ses.call_args.kwargs["subject"])
+
+
 class EmailEscapingTests(unittest.TestCase):
     def render(self, **overrides):
         with mock.patch.object(notifications, "send_ses_notification") as ses:

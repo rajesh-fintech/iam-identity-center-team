@@ -105,20 +105,18 @@ def getEntitlements(userId, groupIds):
     return eligibility
 
 def list_idc_group_membership(userId):
-    try:
-        client = boto3.client('identitystore')
-        p = client.get_paginator('list_group_memberships_for_member')
-        paginator = p.paginate(IdentityStoreId=sso_instance['IdentityStoreId'],
-            MemberId={
-                'UserId': userId
-            })
-        all_idc_groups = []
-        for page in paginator:
-            all_idc_groups.extend(page["GroupMemberships"])
-        return all_idc_groups
-    except ClientError as e:
-        print(e.response['Error']['Message'])
-        return []
+    # Errors are raised, not turned into "no groups": an empty list reads as
+    # "not eligible" and would fail a valid request because of a throttled call.
+    client = boto3.client('identitystore')
+    p = client.get_paginator('list_group_memberships_for_member')
+    paginator = p.paginate(IdentityStoreId=sso_instance['IdentityStoreId'],
+        MemberId={
+            'UserId': userId
+        })
+    all_idc_groups = []
+    for page in paginator:
+        all_idc_groups.extend(page["GroupMemberships"])
+    return all_idc_groups
 
 def updateRequest(input, condition=None):
     session = boto3.session.Session()
@@ -171,24 +169,32 @@ def updateRequest(input, condition=None):
     appsync_region = region
     auth = AWSV4Sign(credentials, appsync_region, 'appsync')
 
+    # A conditional write is expected to lose sometimes (the request changed
+    # first); the caller handles None. Any other failed write is raised so the
+    # stream retries the record and, after that, sends it to the failure queue,
+    # instead of the request silently keeping its old state.
     try:
         response = requests.post(
             endpoint,
             auth=auth,
             json=payload,
-            headers=headers
+            headers=headers,
+            timeout=10,
         ).json()
-        if 'errors' in response:
-            print('Error attempting to query AppSync')
-            print(response['errors'])
-        else:
-            print(response)
-            return response
     except Exception as exception:
         print('Error with Query')
         print(exception)
-
-    return None
+        if condition:
+            return None
+        raise
+    if 'errors' in response:
+        print('Error attempting to query AppSync')
+        print(response['errors'])
+        if condition:
+            return None
+        raise RuntimeError(f"Request {input.get('id')} was not updated: {response['errors']}")
+    print(response)
+    return response
 
 
 def list_existing_sso_instances():
@@ -218,6 +224,11 @@ def get_user(username):
             return
     except ClientError as e:
         print(e.response['Error']['Message'])
+        # "No such user" is an answer. Anything else (throttling, a service
+        # error) is not: raise so the record is retried, rather than start a
+        # workflow with no user id that then cannot grant or revoke.
+        if e.response['Error']['Code'] != 'ResourceNotFoundException':
+            raise
 
 
 def invoke_approval_sm(request, sm_arn, notification_config, team_config):
@@ -228,7 +239,14 @@ def invoke_approval_sm(request, sm_arn, notification_config, team_config):
             name=request["id"],
             input=(json.dumps({**request, **notification_config, **team_config})))
     except ClientError as e:
-        print(e.response['Error']['Message'])
+        # Executions are named after the request, so a record delivered twice
+        # finds its execution already there. Anything else is raised: a
+        # workflow that did not start must not look as if it had, least of all
+        # a revoke.
+        if e.response['Error']['Code'] == 'ExecutionAlreadyExists':
+            print(e.response['Error']['Message'])
+            return None
+        raise
     else:
         sfn_arn = response.get('executionArn')
         return sfn_arn
@@ -544,7 +562,13 @@ def updateApproverDetails(request_id,username):
     updateRequest(input)
 
 def updateRevokerDetails(request_id,username):
-    revoker = get_email(username)
+    try:
+        revoker = get_email(username)
+    except ValueError as error:
+        # A revoke goes ahead whoever asked for it; record the id the API
+        # stamped when the revoker has no email in Identity Center.
+        print(f"Revoker email not found, recording the username: {error}")
+        revoker = username
     input = {
             'id': request_id,
             'revoker': revoker
@@ -699,6 +723,10 @@ def try_auto_approve(request, userId, item_settings):
     return True
 
 
+# Statuses a person sets, each of which starts a workflow.
+ROUTED_STATUSES = ("pending", "approved", "rejected", "cancelled", "revoked")
+
+
 def process_record(data):
     print("Checking if request is updated")
     status = data["status"]["S"]
@@ -712,13 +740,17 @@ def process_record(data):
         print(f"Error - {error}")
         updateRequest({'id': request_id, 'status': 'error'})
         return
-    if updated:
+    if updated and status not in ROUTED_STATUSES:
+        # Written by the state machines (scheduled, in progress, expired);
+        # there is nothing to start and nothing to re-check.
+        print("No action for status", status)
+    elif updated:
         settings = check_settings()
         approval_required = settings["approval_required"]
         notification_config = settings["notification_config"]
         expiry_time = settings["expiry"]
         request = get_request_data(data, expiry_time, approval_required)
-        if int(request["time"]) > int(settings["max_duration"]):
+        if request["status"] != "revoked" and int(request["time"]) > int(settings["max_duration"]):
             print("Error: Invalid Duration")
             input = {
                     'id': request["id"],
@@ -728,6 +760,12 @@ def process_record(data):
         print("Received event: %s" % json.dumps(request))
         userId = get_user((data["username"]["S"])[4:])
         request["userId"] = userId
+        if request["status"] == "revoked":
+            # Removing access never depends on the requester still being
+            # eligible or on the current duration limit. Those are checks on
+            # admission; failing them here would mark the request as an error
+            # and leave the access in place.
+            return invoke_workflow(request, approval_required, notification_config, team_config)
         eligible = get_eligibility(request, userId)
         if eligible:
             if approval_required:

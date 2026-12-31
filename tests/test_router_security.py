@@ -126,6 +126,112 @@ class ProcessRecordTests(unittest.TestCase):
         start.assert_not_called()
 
 
+def full_image(**overrides):
+    image = {
+        "id": "req-1", "status": "revoked", "username": "idc_dev@example.com", "email": "dev@example.com",
+        "duration": "8", "accountId": "111111111111", "accountName": "dev", "role": "Admin",
+        "roleId": "arn:ps", "startTime": "2026-01-05T09:00:00.000Z", "justification": "fix",
+        "revoker": "lead@example.com", "revokerId": "idc_lead@example.com",
+    }
+    image.update(overrides)
+    return {k: {"S": v} for k, v in image.items()}
+
+
+SETTINGS = {"item": {}, "approval_required": True, "expiry": 3600, "max_duration": "1", "notification_config": {}}
+
+
+class RevokeIsNeverBlockedTests(unittest.TestCase):
+    def process(self, image, **patches):
+        with mock.patch.object(router, "check_settings", return_value=SETTINGS), \
+                mock.patch.object(router, "get_user", return_value="user-1"), \
+                mock.patch.object(router, "get_eligibility", **patches.get("eligibility", {"return_value": None})) as eligibility, \
+                mock.patch.object(router, "updateRequest") as update, \
+                mock.patch.object(router, "invoke_approval_sm") as start:
+            router.process_record(image)
+        return eligibility, update, start
+
+    def test_revoke_starts_even_when_no_longer_eligible_or_over_the_duration_limit(self):
+        # Duration 8 against a limit of 1, and eligibility that would fail.
+        eligibility, update, start = self.process(full_image())
+        self.assertEqual(start.call_args.args[1], router.revoke)
+        self.assertEqual(start.call_args.args[0]["userId"], "user-1")
+        eligibility.assert_not_called()
+        update.assert_not_called()
+
+    def test_a_pending_request_over_the_limit_is_still_refused(self):
+        _, update, start = self.process(full_image(status="pending"))
+        start.assert_not_called()
+        update.assert_called_once_with({"id": "req-1", "status": "error"})
+
+    def test_statuses_written_by_the_state_machines_are_left_alone(self):
+        for status in ("in progress", "scheduled", "expired"):
+            eligibility, update, start = self.process(full_image(status=status))
+            eligibility.assert_not_called()
+            update.assert_not_called()
+            start.assert_not_called()
+
+
+class FailLoudlyTests(unittest.TestCase):
+    def client_error(self, code):
+        from botocore.exceptions import ClientError
+        return ClientError({"Error": {"Code": code, "Message": code}}, "StartExecution")
+
+    def start(self, error):
+        sfn = mock.Mock()
+        sfn.start_execution.side_effect = error
+        with mock.patch.object(router.boto3, "client", return_value=sfn):
+            return router.invoke_approval_sm({"id": "req-1"}, "arn:revoke", {}, {})
+
+    def test_a_workflow_that_does_not_start_is_raised(self):
+        with self.assertRaises(Exception):
+            self.start(self.client_error("ThrottlingException"))
+
+    def test_a_record_delivered_twice_is_not_an_error(self):
+        self.assertIsNone(self.start(self.client_error("ExecutionAlreadyExists")))
+
+    def update(self, response, condition=None):
+        post = mock.Mock()
+        post.return_value.json.return_value = response
+        with mock.patch.object(router, "requests", mock.Mock(post=post)), \
+                mock.patch.object(router, "AWSV4Sign"), \
+                mock.patch.object(router.boto3.session, "Session"):
+            return router.updateRequest({"id": "req-1", "status": "error"}, condition)
+
+    def test_a_failed_write_is_raised(self):
+        with self.assertRaises(RuntimeError):
+            self.update({"errors": [{"message": "boom"}]})
+
+    def test_a_lost_conditional_write_is_not(self):
+        self.assertIsNone(self.update({"errors": [{"errorType": "ConditionalCheckFailed"}]}, {"status": {"eq": "pending"}}))
+
+    def test_a_successful_write_is_returned(self):
+        self.assertEqual(self.update({"data": {"updateRequests": {"id": "req-1"}}})["data"]["updateRequests"]["id"], "req-1")
+
+    def lookup(self, code):
+        identitystore = mock.Mock()
+        identitystore.get_user_id.side_effect = self.client_error(code)
+        with mock.patch.object(router.boto3, "client", return_value=identitystore):
+            return router.get_user("dev@example.com")
+
+    def test_a_failed_user_lookup_is_raised_but_an_unknown_user_is_an_answer(self):
+        with self.assertRaises(Exception):
+            self.lookup("ThrottlingException")
+        self.assertIsNone(self.lookup("ResourceNotFoundException"))
+
+    def test_a_revoke_is_recorded_even_when_the_revoker_has_no_email(self):
+        with mock.patch.object(router, "get_email", side_effect=ValueError("No email")), \
+                mock.patch.object(router, "updateRequest") as update:
+            router.updateRevokerDetails("req-1", "idc_lead@example.com")
+        update.assert_called_once_with({"id": "req-1", "revoker": "idc_lead@example.com"})
+
+    def test_a_failed_group_lookup_is_raised_not_read_as_no_groups(self):
+        identitystore = mock.Mock()
+        identitystore.get_paginator.return_value.paginate.side_effect = self.client_error("ThrottlingException")
+        with mock.patch.object(router.boto3, "client", return_value=identitystore):
+            with self.assertRaises(Exception):
+                router.list_idc_group_membership("user-1")
+
+
 class GetEmailTests(unittest.TestCase):
     def identitystore(self, emails):
         client = mock.Mock()

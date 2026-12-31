@@ -384,6 +384,31 @@
         }
       }
     },
+    "StreamFailureAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "A change to a TEAM request (approval, revoke, cancel) could not be processed after retries and was set aside. Access may not have been granted or removed. Read the message in the failure queue for the stream position and the teamRouter logs for the cause.",
+        "Namespace": "AWS/SQS",
+        "MetricName": "ApproximateNumberOfMessagesVisible",
+        "Dimensions": [
+          {
+            "Name": "QueueName",
+            "Value": {
+              "Fn::GetAtt": [
+                "StreamFailureQueue",
+                "QueueName"
+              ]
+            }
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
     "StreamFailureQueue": {
       "Type": "AWS::SQS::Queue",
       "Properties": {

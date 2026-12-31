@@ -18,6 +18,7 @@ import React, { useState, useEffect } from "react";
 import {
   getGroupMemberships,
   requestTeam,
+  mutationError,
   fetchApprovers,
   fetchOU,
   getSetting,
@@ -233,6 +234,16 @@ function Request(props) {
       ]);
       history.push("/requests/view");
       props.setActiveHref("/requests/view");
+    }, (err) => {
+      setSubmitLoading(false);
+      props.addNotification([
+        {
+          type: "error",
+          content: mutationError(err),
+          dismissible: true,
+          onDismiss: () => props.addNotification([]),
+        },
+      ]);
     });
   }
 
