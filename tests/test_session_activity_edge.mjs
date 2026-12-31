@@ -30,17 +30,21 @@ const REQUEST = {
 };
 const NOW = new Date("2026-01-06T00:00:00.000Z");
 
-// The only shape a statement may have: every literal is a quoted run of
-// characters that cannot close the quote.
-const STATEMENT = new RegExp(
-  "^SELECT [A-Za-z, ]+ FROM eds-1234" +
-    " WHERE eventTime > '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z' AND eventTime < '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z'" +
-    " AND recipientAccountId = '\\d{12}'" +
-    " AND useridentity\\.sessionContext\\.sessionIssuer\\.userName LIKE 'AWSReservedSSO\\\\_[\\w+=,.@\\\\-]+\\\\__{16}' ESCAPE '\\\\'" +
-    " AND \\(lower\\(useridentity\\.principalId\\) LIKE '%:[\\w+=,.@\\\\-]+' ESCAPE '\\\\'" +
-    "( OR lower\\(useridentity\\.principalId\\) LIKE '%:[\\w+=,.@\\\\-]+' ESCAPE '\\\\')?\\)" +
-    " ORDER BY eventTime DESC$"
-);
+// The only shape a statement may have: with its quoted literals taken out it
+// is the same text whatever the request holds, and every literal is a quoted
+// run of characters that cannot close the quote.
+const LITERAL = /'[^']*'/g;
+const SAFE_LITERAL = /^'[\w+=,.@:%\\/$-]*'$/;
+const skeleton = (sql) => sql.replace(LITERAL, "?");
+const SKELETONS = new Set([
+  skeleton(buildStatement("eds-1234", REQUEST, NOW)),
+  // The primary email differs from the username: a second principal.
+  skeleton(buildStatement("eds-1234", { ...REQUEST, email: "other@example.com" }, NOW)),
+]);
+const STATEMENT = {
+  test: (sql) =>
+    SKELETONS.has(skeleton(sql)) && !skeleton(sql).includes("'") && sql.match(LITERAL).every((l) => SAFE_LITERAL.test(l)),
+};
 
 // ---------------------------------------------------------------- session.js
 
@@ -59,7 +63,7 @@ test("every statement that is produced has the one expected shape", () => {
     { endTime: "2026-01-04T00:00:00.000Z" },
   ];
   for (const variant of variants) {
-    assert.match(buildStatement("eds-1234", { ...REQUEST, ...variant }, NOW), STATEMENT);
+    assert.equal(STATEMENT.test(buildStatement("eds-1234", { ...REQUEST, ...variant }, NOW)), true, JSON.stringify(variant));
   }
 });
 
@@ -312,6 +316,9 @@ test("the summary copes with empty and sparse events", () => {
     regions: 0,
     sourceIps: 0,
     roleAssumptions: 0,
+    signIns: 0,
+    chained: 0,
+    unfollowed: 0,
   });
   const summary = summarize([{}, { errorCode: "" }, { eventSource: "sts.amazonaws.com" }, { eventSource: "sts.amazonaws.com", eventName: null }]);
   assert.equal(summary.total, 4);

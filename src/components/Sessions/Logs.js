@@ -2,7 +2,7 @@
 // This AWS Content is provided subject to the terms of the AWS Customer Agreement available at
 // http://aws.amazon.com/agreement or other written agreement between Customer and either
 // Amazon Web Services, Inc. or Amazon Web Services EMEA SARL or both.
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Alert,
   Box,
@@ -22,7 +22,15 @@ import { getSessionLogs, fetchLogs, getSession, deleteSessionLogs } from "../Sha
 import "../../index.css";
 import { CSVLink } from "react-csv";
 import { csvSafe } from "../Shared/Csv";
-import { summarize, needsRefresh, pastRetention, VIEWS } from "../Shared/Activity";
+import {
+  summarize,
+  needsRefresh,
+  pastRetention,
+  traceCredentials,
+  originLabel,
+  MAX_HOPS,
+  VIEWS,
+} from "../Shared/Activity";
 
 // Events are fetched a page (1,000) at a time; stop here and say so rather than
 // load an unbounded session into the browser.
@@ -40,6 +48,13 @@ const COLUMN_DEFINITIONS = [
     header: "Time (UTC)",
     cell: (item) => item.eventTime,
     minWidth: 190,
+  },
+  {
+    id: "origin",
+    sortingField: "origin",
+    header: "Origin",
+    cell: (item) => item.origin,
+    minWidth: 170,
   },
   {
     id: "eventName",
@@ -87,6 +102,34 @@ const COLUMN_DEFINITIONS = [
     header: "Source IP",
     cell: (item) => item.sourceIPAddress || "-",
     minWidth: 150,
+  },
+  {
+    id: "roleName",
+    sortingField: "roleName",
+    header: "Role",
+    cell: (item) => item.roleName || "-",
+    minWidth: 240,
+  },
+  {
+    id: "recipientAccountId",
+    sortingField: "recipientAccountId",
+    header: "Account",
+    cell: (item) => item.recipientAccountId || "-",
+    minWidth: 140,
+  },
+  {
+    id: "accessKeyId",
+    sortingField: "accessKeyId",
+    header: "Access key",
+    cell: (item) => item.accessKeyId || "-",
+    minWidth: 210,
+  },
+  {
+    id: "issuedAccessKeyId",
+    sortingField: "issuedAccessKeyId",
+    header: "Access key issued",
+    cell: (item) => item.issuedAccessKeyId || "-",
+    minWidth: 210,
   },
   {
     id: "resources",
@@ -138,6 +181,7 @@ const COLUMN_DEFINITIONS = [
 
 const DEFAULT_COLUMNS = [
   "eventTime",
+  "origin",
   "eventName",
   "eventSource",
   "awsRegion",
@@ -151,6 +195,7 @@ const VIEW_OPTIONS = [
   { value: "all", label: "All actions" },
   { value: "write", label: "Write actions" },
   { value: "failed", label: "Failed or denied" },
+  { value: "roles", label: "Sign-ins and assumed roles" },
 ];
 
 const MyCollectionPreferences = ({ preferences, setPreferences }) => {
@@ -225,7 +270,12 @@ function Logs(props) {
     visibleContent: DEFAULT_COLUMNS,
   });
 
-  const viewItems = allItems.filter(VIEWS[view.value]);
+  // Each event with how its credentials trace back to the request.
+  const tracedItems = useMemo(() => {
+    const origin = traceCredentials(allItems);
+    return allItems.map((event) => ({ ...event, origin: originLabel(origin(event)) }));
+  }, [allItems]);
+  const viewItems = tracedItems.filter(VIEWS[view.value]);
   const {
     items,
     actions,
@@ -353,7 +403,7 @@ function Logs(props) {
 
   function exportItems() {
     return csvSafe(
-      allItems.map((item) => {
+      tracedItems.map((item) => {
         const { __typename, ...event } = item;
         return {
           requestId: id,
@@ -404,11 +454,20 @@ function Logs(props) {
           </Alert>
         )}
         {summary.roleAssumptions > 0 && (
-          <Alert type="warning" header="Another role was assumed during this session">
-            {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}. Actions
-            performed with the assumed role are recorded under that role and are not listed here.
-            Check the request parameters of the AssumeRole events for the role and follow it up in
-            CloudTrail.
+          <Alert type="info" header="Another role was assumed during this session">
+            {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}.{" "}
+            {summary.chained} action{summary.chained === 1 ? " was" : "s were"} performed with the assumed
+            role{summary.roleAssumptions === 1 ? "" : "s"} and {summary.chained === 1 ? "is" : "are"} listed
+            with the origin "Assumed role", including actions in other accounts when the event data
+            store records them.
+          </Alert>
+        )}
+        {summary.unfollowed > 0 && (
+          <Alert type="warning" header="A chain of assumed roles is not followed to its end">
+            Roles are followed {MAX_HOPS} deep. {summary.unfollowed} further AssumeRole call
+            {summary.unfollowed === 1 ? "" : "s"} went beyond that; actions under{" "}
+            {summary.unfollowed === 1 ? "that role" : "those roles"} are not listed here. The access key
+            issued is shown on the AssumeRole event and can be followed up in CloudTrail.
           </Alert>
         )}
         <ColumnLayout columns={4} variant="text-grid">
