@@ -318,6 +318,12 @@ type Logs {
   requestID: String
   requestParameters: String
   resources: String
+  # The account the event was recorded in, the access key that made the call,
+  # the role behind that key, and for sts:AssumeRole* the key that was issued.
+  recipientAccountId: String
+  accessKeyId: String
+  roleName: String
+  issuedAccessKeyId: String
 }
 type LogsPage {
   items: [Logs]

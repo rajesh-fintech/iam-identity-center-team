@@ -10,14 +10,65 @@ export const isWrite = (event) => event.readOnly === false;
 export const isFailed = (event) => Boolean(event.errorCode);
 const DENIED = /AccessDenied|UnauthorizedOperation|Unauthorized|Forbidden/i;
 export const isDenied = (event) => DENIED.test(event.errorCode || "");
-// Once the user assumes another role, what they do with it is recorded under
-// that role and is not part of this session's results.
+const isSts = (event) => event.eventSource === "sts.amazonaws.com";
+// Identity Center signing the user in to the permission set's role.
+export const isSignIn = (event) => isSts(event) && event.eventName === "AssumeRoleWithSAML";
+// The user assuming another role with the session's credentials. What they do
+// with that role is followed by the access key the call issued.
 export const isRoleAssumption = (event) =>
-  event.eventSource === "sts.amazonaws.com" && /^AssumeRole/.test(event.eventName || "") && !isFailed(event);
+  isSts(event) && event.eventName === "AssumeRole" && !isFailed(event);
+
+// Role chaining is followed this many roles deep (MAX_HOPS in teamgetLogs).
+export const MAX_HOPS = 3;
+
+/**
+ * How each event is tied to the request. Sign-ins issue the session's access
+ * keys; a key issued by an AssumeRole call made with a known key is one hop
+ * further from the session. Returns a function giving, for an event,
+ * { kind: "signin" | "direct" | "chained" | "unknown", hops }.
+ */
+export function traceCredentials(allEvents) {
+  const events = (allEvents || []).filter(Boolean);
+  const hopsOfKey = new Map();
+  for (const e of events) {
+    if (isSignIn(e) && !isFailed(e) && e.issuedAccessKeyId) hopsOfKey.set(e.issuedAccessKeyId, 0);
+  }
+  const reserved = (e) => /^AWSReservedSSO_/.test(e.roleName || "");
+  const hopsOf = (e) => {
+    if (hopsOfKey.has(e.accessKeyId)) return hopsOfKey.get(e.accessKeyId);
+    // A sign-in can fall outside the loaded events; the permission set's own
+    // role still marks the call as the session's.
+    // An event with no role comes from a result that predates this tracing.
+    return reserved(e) || !e.roleName ? 0 : undefined;
+  };
+  // Events arrive newest first, so a chain is resolved over repeated passes.
+  for (let pass = 0; pass < MAX_HOPS; pass += 1) {
+    for (const e of events) {
+      if (!isRoleAssumption(e) || !e.issuedAccessKeyId || hopsOfKey.has(e.issuedAccessKeyId)) continue;
+      const hops = hopsOf(e);
+      if (hops !== undefined) hopsOfKey.set(e.issuedAccessKeyId, hops + 1);
+    }
+  }
+  return (event) => {
+    if (isSignIn(event)) return { kind: "signin", hops: 0 };
+    const hops = hopsOf(event);
+    if (hops === undefined) return { kind: "unknown" };
+    return { kind: hops === 0 ? "direct" : "chained", hops };
+  };
+}
+
+export const originLabel = (origin) =>
+  ({
+    signin: "Sign-in",
+    direct: "Session",
+    chained: `Assumed role (hop ${origin.hops})`,
+    unknown: "Assumed role",
+  })[origin.kind];
 
 export function summarize(allEvents) {
   const events = (allEvents || []).filter(Boolean);
   const distinct = (field) => new Set(events.map((e) => e[field]).filter(Boolean)).size;
+  const origin = traceCredentials(events);
   return {
     total: events.length,
     writes: events.filter(isWrite).length,
@@ -27,6 +78,11 @@ export function summarize(allEvents) {
     regions: distinct("awsRegion"),
     sourceIps: distinct("sourceIPAddress"),
     roleAssumptions: events.filter(isRoleAssumption).length,
+    signIns: events.filter((e) => isSignIn(e) && !isFailed(e)).length,
+    chained: events.filter((e) => ["chained", "unknown"].includes(origin(e).kind)).length,
+    // Roles assumed at the last hop that is followed: what was done with them
+    // is not in the results.
+    unfollowed: events.filter((e) => isRoleAssumption(e) && origin(e).hops === MAX_HOPS).length,
   };
 }
 
@@ -40,6 +96,9 @@ export const VIEWS = {
   all: () => true,
   write: isWrite,
   failed: isFailed,
+  // Sign-ins and everything done under a role other than the permission set's.
+  roles: (event) =>
+    isSignIn(event) || isRoleAssumption(event) || Boolean(event.roleName && !/^AWSReservedSSO_/.test(event.roleName)),
 };
 
 const STALE_AFTER_MS = 5 * 60 * 1000;

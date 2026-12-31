@@ -64,18 +64,55 @@ test("auditor must be a real boolean set by the resolver", () => {
   assert.equal(isAuthorized(row, REQUEST), false);
 });
 
-test("statement is built from the stored request", () => {
-  const sql = buildStatement("eds-1", REQUEST);
-  assert.equal(
-    sql,
+// The statement as it should read, written out independently of the builder.
+const expectedStatement = (principals) => {
+  const who = principals.map((p) => `lower(useridentity.principalId) LIKE '%:${p}' ESCAPE '\\'`).join(" OR ");
+  const window = "eventTime > '2026-01-05T09:00:00.000Z' AND eventTime < '2026-01-05T15:00:00.000Z'";
+  const direct =
+    "recipientAccountId = '111111111111' " +
+    "AND useridentity.sessionContext.sessionIssuer.userName LIKE 'AWSReservedSSO\\_ReadOnly\\_________________' ESCAPE '\\' " +
+    `AND (${who})`;
+  const signIn =
+    "recipientAccountId = '111111111111' AND eventSource = 'sts.amazonaws.com' AND eventName = 'AssumeRoleWithSAML' " +
+    "AND element_at(requestParameters, 'roleArn') LIKE '%/AWSReservedSSO\\_ReadOnly\\_________________' ESCAPE '\\' " +
+    `AND (${who})`;
+  const issued = "json_extract_scalar(element_at(responseElements, 'credentials'), '$.accessKeyId')";
+  const issuedBy = (caller) =>
+    `SELECT ${issued} FROM eds-1 WHERE ${window} AND eventSource = 'sts.amazonaws.com' AND eventName = 'AssumeRole'` +
+    ` AND errorCode IS NULL AND ${issued} IS NOT NULL AND (${caller})`;
+  const hop1 = issuedBy(direct);
+  const hop2 = issuedBy(`useridentity.accessKeyId IN (${hop1})`);
+  const hop3 = issuedBy(`useridentity.accessKeyId IN (${hop2})`);
+  return (
     "SELECT eventID, eventTime, eventName, eventSource, awsRegion, sourceIPAddress, userAgent, readOnly, " +
-      "errorCode, errorMessage, eventType, requestID, requestParameters, resources FROM eds-1 " +
-      "WHERE eventTime > '2026-01-05T09:00:00.000Z' AND eventTime < '2026-01-05T12:00:00.000Z' " +
-      "AND recipientAccountId = '111111111111' " +
-      "AND useridentity.sessionContext.sessionIssuer.userName LIKE 'AWSReservedSSO\\_ReadOnly\\_________________' ESCAPE '\\' " +
-      "AND (lower(useridentity.principalId) LIKE '%:dev@example.com' ESCAPE '\\') " +
-      "ORDER BY eventTime DESC"
+    "errorCode, errorMessage, eventType, requestID, requestParameters, resources, recipientAccountId, " +
+    "useridentity.accessKeyId AS accessKeyId, useridentity.sessionContext.sessionIssuer.userName AS roleName, " +
+    `CASE WHEN eventSource = 'sts.amazonaws.com' AND errorCode IS NULL THEN ${issued} END AS issuedAccessKeyId ` +
+    `FROM eds-1 WHERE ${window} AND ((${direct}) OR (${signIn})` +
+    ` OR useridentity.accessKeyId IN (${hop1}) OR useridentity.accessKeyId IN (${hop2})` +
+    ` OR useridentity.accessKeyId IN (${hop3})) ORDER BY eventTime DESC`
   );
+};
+
+test("statement is built from the stored request", () => {
+  assert.equal(buildStatement("eds-1", REQUEST), expectedStatement(["dev@example.com"]));
+  assert.equal(
+    buildStatement("eds-1", { ...REQUEST, username: "idc_dev", email: "Dev@Example.com" }),
+    expectedStatement(["dev", "dev@example.com"])
+  );
+});
+
+test("the view follows roles as deep as the query does", async () => {
+  const { MAX_HOPS } = await import("../amplify/backend/function/teamgetLogs/src/session.js");
+  const view = await import("../src/components/Shared/Activity.js");
+  assert.equal(view.MAX_HOPS, MAX_HOPS);
+  assert.equal(buildStatement("eds-1", REQUEST).split("useridentity.accessKeyId IN (").length - 1, MAX_HOPS * (MAX_HOPS + 1) / 2);
+});
+
+test("the statement never selects the response of a call, only the access key id it issued", () => {
+  const sql = buildStatement("eds-1", REQUEST);
+  const select = sql.slice(0, sql.indexOf(" FROM "));
+  assert.equal(/responseElements(?!, 'credentials'\), '\$\.accessKeyId'\))/.test(select), false);
 });
 
 // What LIKE does with the pattern the statement carries, so the tests below
@@ -121,7 +158,8 @@ test("the primary email is matched too when it differs from the username", () =>
   assert.deepEqual(principals(REQUEST), ["dev@example.com"]);
   assert.deepEqual(principals({ username: "idc_dev", email: "x' OR '1'='1" }), ["dev"]);
   const sql = buildStatement("eds-1", { ...REQUEST, username: "idc_dev", email: "dev@example.com" });
-  assert.equal(patterns(sql).length, 3);
+  // The role, the role ARN and the two principals, wherever they are repeated.
+  assert.equal(new Set(patterns(sql).map(String)).size, 4);
 });
 
 test("a session still in progress is queried up to now", () => {
@@ -140,15 +178,16 @@ test("the window runs past the end by the permission set session duration", () =
     assert.equal(sessionDurationMs(missing), 12 * 3600 * 1000);
   }
   const sql = buildStatement("eds-1", { ...REQUEST, session_duration: "PT8H" });
-  assert.match(sql, /eventTime < '2026-01-05T19:00:00\.000Z'/);
+  // 11:00 + 8 hours + 3 hours for roles assumed with the session's credentials.
+  assert.match(sql, /eventTime < '2026-01-05T22:00:00\.000Z'/);
 });
 
 test("a session is complete only after credentials expire and events are delivered", () => {
   const request = { ...REQUEST, session_duration: "PT2H" };
   const at = (iso) => queryWindow(request, new Date(iso)).complete;
   assert.equal(at("2026-01-05T11:30:00.000Z"), false);
-  assert.equal(at("2026-01-05T13:10:00.000Z"), false);
-  assert.equal(at("2026-01-05T13:15:00.000Z"), true);
+  assert.equal(at("2026-01-05T16:10:00.000Z"), false);
+  assert.equal(at("2026-01-05T16:15:00.000Z"), true);
   assert.equal(queryWindow({ ...request, endTime: null }, new Date("2026-02-01T00:00:00.000Z")).complete, false);
 });
 
@@ -172,5 +211,7 @@ test("values that could change the statement are rejected", () => {
 
 test("no quote can reach the statement from request data", () => {
   const sql = buildStatement("eds-1", { ...REQUEST, username: "idc_dev", email: "dev@example.com" });
-  assert.equal((sql.match(/'/g) || []).length, 18);
+  const literals = sql.match(/'[^']*'/g);
+  for (const literal of literals) assert.match(literal, /^'[\w+=,.@:%\\/$-]*'$/);
+  assert.equal(sql.replace(/'[^']*'/g, "").includes("'"), false);
 });

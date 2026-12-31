@@ -132,8 +132,9 @@ test("the requester's row starts the query built from the stored request and rec
           accountId: "111111111111",
           role: "ReadOnly",
           startTime: "2026-01-05T09:00:00.000Z",
-          // endTime plus the PT2H permission set session duration
-          endTime: "2026-01-05T13:00:00.000Z",
+          // endTime plus the PT2H permission set session duration and three
+          // hours for roles assumed with the session's credentials
+          endTime: "2026-01-05T16:00:00.000Z",
           complete: true,
           queryId: "query-1",
           queryStatus: "FINISHED",

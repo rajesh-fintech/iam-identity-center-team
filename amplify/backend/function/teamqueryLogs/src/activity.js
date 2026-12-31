@@ -46,6 +46,10 @@ const FIELDS = [
   "requestID",
   "requestParameters",
   "resources",
+  "recipientAccountId",
+  "accessKeyId",
+  "roleName",
+  "issuedAccessKeyId",
 ];
 const FIELD_BY_LOWER = new Map(FIELDS.map((f) => [f.toLowerCase(), f]));
 // Request parameters can be large (inline policies, user data); the table only

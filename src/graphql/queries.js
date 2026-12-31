@@ -532,6 +532,10 @@ export const getLogs = /* GraphQL */ `
         requestID
         requestParameters
         resources
+        recipientAccountId
+        accessKeyId
+        roleName
+        issuedAccessKeyId
         __typename
       }
       nextToken
