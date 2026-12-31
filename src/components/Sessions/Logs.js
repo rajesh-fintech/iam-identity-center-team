@@ -431,7 +431,8 @@ function Logs(props) {
           <Alert type="info" header="This session can still gain activity">
             Results are as of {new Date(session.updatedAt).toLocaleString()}. Credentials issued
             during the session stay valid for the permission set's session duration after access
-            ends, and CloudTrail delivers events with a delay of several minutes. Refresh to run
+            ends, roles assumed with them for up to {MAX_HOPS} hours more, and CloudTrail delivers
+            events with a delay of several minutes. Refresh to run
             the query again.
           </Alert>
         )}
@@ -450,16 +451,27 @@ function Logs(props) {
         {truncated && (
           <Alert type="warning" header="Not all activity is shown">
             This session has more events than are loaded here (up to{" "}
-            {MAX_EVENTS.toLocaleString()}). The most recent are shown; query the CloudTrail Lake event data store directly for the rest.
+            {MAX_EVENTS.toLocaleString()}). The most recent are shown, and the origin of an event may be
+            incomplete because the sign-in or AssumeRole call it traces back to is not loaded; query
+            the CloudTrail Lake event data store directly for the rest.
           </Alert>
         )}
-        {summary.roleAssumptions > 0 && (
+        {summary.roleAssumptions > 0 && summary.chained > 0 && (
           <Alert type="info" header="Another role was assumed during this session">
             {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}.{" "}
             {summary.chained} action{summary.chained === 1 ? " was" : "s were"} performed with the assumed
             role{summary.roleAssumptions === 1 ? "" : "s"} and {summary.chained === 1 ? "is" : "are"} listed
-            with the origin "Assumed role", including actions in other accounts when the event data
-            store records them.
+            with the origin "Assumed role". A role in an account the event data store does not
+            record shows no actions here.
+          </Alert>
+        )}
+        {summary.roleAssumptions > 0 && summary.chained === 0 && (
+          <Alert type="warning" header="Another role was assumed during this session">
+            {summary.roleAssumptions} successful AssumeRole call{summary.roleAssumptions === 1 ? "" : "s"}, but
+            no actions under the assumed role{summary.roleAssumptions === 1 ? "" : "s"} were found. Either
+            nothing was done with {summary.roleAssumptions === 1 ? "it" : "them"}, or the role is in an
+            account the event data store does not record. The role is in the request parameters of
+            the AssumeRole event.
           </Alert>
         )}
         {summary.unfollowed > 0 && (
@@ -471,7 +483,9 @@ function Logs(props) {
           </Alert>
         )}
         <ColumnLayout columns={4} variant="text-grid">
-          <Stat label="Actions">{summary.total}</Stat>
+          <Stat label="Actions (sign-ins / under assumed roles)">
+            {summary.total} ({summary.signIns} / {summary.chained})
+          </Stat>
           <Stat label="Write actions">{summary.writes}</Stat>
           <Stat label="Failed (of which denied)">
             {summary.failed} ({summary.denied})

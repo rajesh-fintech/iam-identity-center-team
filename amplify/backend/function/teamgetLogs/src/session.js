@@ -32,9 +32,11 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_SESSION_MS = 12 * HOUR_MS;
 // CloudTrail delivers management events a few minutes after the call.
 const INGESTION_DELAY_MS = 15 * 60 * 1000;
-// A role assumed with the session's credentials lasts at most an hour, and so
-// does each role assumed from that one (see MAX_HOPS).
-const CHAINED_SESSION_MS = 3 * HOUR_MS;
+// Role chaining: a session's credentials can assume another role, and that
+// role another. AWS limits a chained session to one hour, so each hop followed
+// can add at most an hour of activity after the session's own credentials end.
+export const MAX_HOPS = 3;
+const CHAINED_SESSION_MS = MAX_HOPS * HOUR_MS;
 
 /**
  * Permission set session duration (ISO 8601, e.g. "PT4H") in milliseconds.
@@ -86,11 +88,6 @@ export const principals = (request) => {
   const email = lower(request.email);
   return [...new Set([username, email])].filter((p) => PRINCIPAL.test(p));
 };
-
-// Role chaining: a session's credentials can assume another role, and that
-// role another. AWS limits a chained session to one hour, so each hop followed
-// can add at most an hour of activity after the session's own credentials end.
-export const MAX_HOPS = 3;
 
 // The access key a successful sts:AssumeRole* call handed out. responseElements
 // is a map of JSON text; only the key id is read from it, never the rest of
